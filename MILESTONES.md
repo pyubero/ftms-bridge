@@ -8,7 +8,7 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.6 — WebSocket server
+**Current focus:** M0.7 — Standalone end-to-end acceptance
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -81,25 +81,90 @@ the full design and [`README.md`](./README.md) for scope.
   Fixed a BlueZ duplicate-notification-after-reconnect bug via explicit old-client
   teardown + current-client identity guard in `ftms_client.py`.
 
-- [ ] **M0.6 — WebSocket server**
+- [x] **M0.6 — WebSocket server**
   Serve `ws://127.0.0.1:8765`: emit telemetry / connect / disconnect /
   reconnecting / control_result frames as JSON, and accept `set_mode_*` commands.
   *Done when:* a plain WebSocket client (e.g. a one-off script) receives telemetry
   frames and can issue a `set_mode_*` command that reaches the trainer.
-  Open questions to decide before building:
-  - Control safety: should the server require an explicit opt-in flag to *accept*
-    control commands (telemetry-only by default), or accept `set_mode_*` on
-    localhost out of the box? (Client-side capability + range gating stays either
-    way.)
-  - Missing fields: send `"cadence": null` when the device doesn't report it
-    (proposed, device-agnostic) vs omit the key. Same question for other absent
-    fields (e.g. heart_rate).
+  — done 2026-09-10: `bridge_server.py` serves `ws://127.0.0.1:8765`, emitting
+  `connect`(+capabilities) / `telemetry` / `disconnect` / `reconnecting` /
+  `reconnected` / `mode_restored` / `control_result` frames and accepting
+  `set_mode_*` commands. Verified offline (21 checks) via a fake FTMS client + a
+  real `websockets` client: connect/telemetry/event fan-out, control gating, and
+  command dispatch all pass. `ws_probe.py` is the plain-client verification tool.
+  Confirmed on real hardware: `ws_probe.py` received the `connect` frame with the
+  device's own capabilities (ERG 50–600 W, RESISTANCE 0–10, SIM), a live telemetry
+  stream (cadence/heart_rate `null` as the D100 reports neither), and
+  `set_mode_erg 100` round-tripped to `control_result accepted=true`
+  (result_code=1). Device released cleanly on Ctrl-C.
+  Resolved open questions (programmer's call):
+  - Control safety: **opt-in** — telemetry-only by default; `set_mode_*` accepted
+    only when the server is started with `--allow-control` (otherwise refused via a
+    `control_result`, no bytes sent). Server binds 127.0.0.1 only. Client-side
+    capability + range gating stays on regardless.
+  - Missing fields: send them as **`null`** (never omit the key), so consumers
+    always see a stable set of telemetry keys (power/cadence/speed/heart_rate).
 
 - [ ] **M0.7 — Standalone end-to-end acceptance (no Godot)**
   Exercise the whole bridge as one process.
   *Done when:* telemetry flows to a WebSocket client, control commands round-trip,
   and the bridge survives both an unplugged trainer and a killed/restarted bridge
   process — all without Godot.
+
+  > **RESUME HERE (next session).** M0.1–M0.6 done + hardware-verified. Telemetry
+  > flow and control round-trip are already proven end-to-end (see M0.6). M0.7 is
+  > the remaining resilience checklist — two scenarios left to run on real hardware:
+  > 1. **Unplugged trainer:** run `python bridge_server.py --allow-control` +
+  >    `python ws_probe.py --cmd set_mode_erg --watts 100`, then drop the trainer.
+  >    Expect (over the WS): `disconnect` (~2 s via watchdog) → `reconnecting` →
+  >    `reconnected` → `mode_restored`, telemetry resumes. Exercises M0.5 through
+  >    the WS layer (not yet watched end-to-end over WebSocket).
+  > 2. **Killed/restarted bridge:** Ctrl-C the server (clean) *and* separately a
+  >    hard `kill -9` (no cleanup); confirm the device is released / recoverable
+  >    each time; restart and confirm a fresh `ws_probe.py` reconnects and streams.
+  >    Watch specifically whether a hard kill leaves a stale BLE link that the next
+  >    start's `close_stale_connections` must clear.
+  >
+  > Decision pending for next session: write a single guided M0.7 acceptance
+  > script that walks these steps and checks the frames (recommended), vs. run the
+  > two scenarios manually with `bridge_server.py` + `ws_probe.py`.
+  > Constraint reminder: trainer must be free (Zwift off); D100 is single-channel.
+
+- [ ] **M0.8 — Production-readiness refactor**
+  Consolidate the milestone-driven scripts into a coherent, maintainable package
+  now that the design has stabilised through M0.7. Likely scope (confirm before
+  starting — keep Surgical Changes in mind): a single entry point / package
+  layout (`main.py` currently is still the M0.2 discovery tool; the real bridge is
+  `bridge_server.py`), structured `logging` instead of `print`, typed config
+  (host/port/timeouts/reconnect schedule) surfaced consistently, graceful-shutdown
+  and error-path hardening, and de-duplicating the copy-pasted scan/select/CLI
+  boilerplate shared across `main.py` / `set_mode.py` / `bridge_session.py` /
+  `bridge_server.py`. No behaviour change to the wire protocol or safety gates.
+  *Done when:* the bridge runs from one documented entry point with logging + config,
+  no functional regressions vs. M0.7, and the dev/CLI tools still work.
+
+- [ ] **M0.9 — Test suite (unit + higher-level)**
+  Turn the ad-hoc offline verification scripts into a committed, runnable test
+  suite. Unit: pure modules already isolated for this — `ftms_ibd.py`,
+  `ftms_control.py` (encode/decode byte-exactness), telemetry normalization,
+  capability parsing, command handling / gating in `bridge_server.py`. Higher-level:
+  the fake-FTMS-client + real-`websockets` integration test (already prototyped
+  offline — 21 checks) covering connect/telemetry/event fan-out, control opt-in
+  gating, reconnect/mode-restore, and malformed-input handling. Pick a runner
+  (pytest) and wire it into the env.
+  *Done when:* `pytest` runs green from a clean env, covers every pure module plus
+  the WS server integration path, and needs no real hardware.
+
+- [ ] **M0.10 — Packaging, distribution & deployment**
+  Make the bridge installable and runnable by someone who isn't us. Scope: finalise
+  packaging (pin/lock deps; decide conda-env vs. `pip install .` / `pyproject.toml`
+  vs. a frozen binary via PyInstaller for a no-Python-install target), a documented
+  run/launch story (CLI flags, `--allow-control` safety note, localhost-only
+  reminder), an optional service/autostart recipe, and end-user README/setup +
+  troubleshooting docs (BLE permissions, single-channel trainer caveat, "disconnect
+  Zwift first").
+  *Done when:* a clean machine can install and launch the bridge from the written
+  instructions alone and reach a working telemetry + control round-trip.
 
 ---
 
