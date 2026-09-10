@@ -42,7 +42,7 @@ import time
 
 import websockets
 
-from .client import FtmsClient
+from .client import FtmsClient, ModeResult
 from .config import DEFAULT_CONFIG, BridgeConfig
 from .discovery import safe_disconnect, select_single_device
 
@@ -95,7 +95,7 @@ def telemetry_frame(sample: dict, timestamp: float) -> dict:
     }
 
 
-def control_result_frame(mode: str, result) -> dict:
+def control_result_frame(mode: str, result: ModeResult) -> dict:
     code = None if result.result_code is None else int(result.result_code)
     return {
         "type": "control_result",
@@ -203,7 +203,7 @@ async def handle_command(client: FtmsClient, message: str, *,
 
 
 async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
-                config: BridgeConfig = DEFAULT_CONFIG, allow_control: bool) -> None:
+                allow_control: bool, config: BridgeConfig = DEFAULT_CONFIG) -> None:
     """Run the WebSocket server until cancelled. `client` must be connected."""
     host, port = config.host, config.port
     loop = asyncio.get_running_loop()

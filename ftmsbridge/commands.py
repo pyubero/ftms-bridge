@@ -62,7 +62,8 @@ def format_capabilities(machine: FitnessMachine) -> str:
     return "\n".join(lines)
 
 
-async def run_discover(config: BridgeConfig, address, name) -> int:
+async def run_discover(config: BridgeConfig, address: str | None,
+                       name: str | None) -> int:
     """Read-only: connect and print the device's reported capabilities.
 
     Never writes the control point, so it cannot change the trainer's state; the
@@ -85,6 +86,16 @@ async def run_discover(config: BridgeConfig, address, name) -> int:
     return 0
 
 
+def _telemetry_printer(t0: float, *, indent: str = "", width: int = 6):
+    """Build a telemetry callback that prints power/speed with an elapsed-time
+    prefix (shared by the set-mode and session live views)."""
+    def show(sample: dict) -> None:
+        p = sample.get("power_instant_w")
+        s = sample.get("speed_instant_kmh")
+        print(f"{indent}[{time.monotonic() - t0:{width}.1f}s] power={p}W speed={s}km/h")
+    return show
+
+
 # ── set-mode (M0.4) ────────────────────────────────────────────────────────
 def print_plan(mode: ControlMode, params: dict) -> None:
     print("Command plan (opcode + little-endian params):")
@@ -93,7 +104,8 @@ def print_plan(mode: ControlMode, params: dict) -> None:
 
 
 async def run_set_mode(config: BridgeConfig, mode: ControlMode, params: dict, *,
-                       execute: bool, observe: float, address, name) -> int:
+                       execute: bool, observe: float,
+                       address: str | None, name: str | None) -> int:
     """Set one control mode. DRY RUN by default (just prints the bytes); with
     `execute` it connects, requests control, writes, and observes briefly."""
     if not execute:
@@ -122,14 +134,8 @@ async def run_set_mode(config: BridgeConfig, mode: ControlMode, params: dict, *,
 
         if result.accepted and observe > 0:
             print(f"\nObserving telemetry for {observe:.0f}s (pedal to see the effect)…")
-            t0 = time.monotonic()
-
-            def show(sample: dict) -> None:
-                p = sample.get("power_instant_w")
-                s = sample.get("speed_instant_kmh")
-                print(f"  [{time.monotonic()-t0:5.1f}s] power={p}W speed={s}km/h")
-
-            await client.start_telemetry(show)
+            await client.start_telemetry(
+                _telemetry_printer(time.monotonic(), indent="  ", width=5))
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.sleep(observe)
             await client.stop_telemetry()
@@ -155,7 +161,8 @@ def _make_event_printer():
     return on_event
 
 
-async def run_session(config: BridgeConfig, mode_name, value, address, name) -> int:
+async def run_session(config: BridgeConfig, mode_name: str | None, value: float,
+                      address: str | None, name: str | None) -> int:
     """Long-lived session with auto-reconnect; optionally sets a mode on connect.
     Streams telemetry until cancelled (Ctrl-C)."""
     dev, adv = await select_single_device(config, address, name)
@@ -172,14 +179,7 @@ async def run_session(config: BridgeConfig, mode_name, value, address, name) -> 
             log.info("Set %s -> %s", mode.value,
                      "ACCEPTED" if result.accepted else f"REJECTED: {result.reason}")
 
-        t0 = time.monotonic()
-
-        def show(sample: dict) -> None:
-            p = sample.get("power_instant_w")
-            s = sample.get("speed_instant_kmh")
-            print(f"[{time.monotonic()-t0:6.1f}s] power={p}W speed={s}km/h")
-
-        await client.start_telemetry(show)
+        await client.start_telemetry(_telemetry_printer(time.monotonic()))
         log.info("Streaming telemetry. Drop the trainer to test reconnect; Ctrl-C to stop.")
         with contextlib.suppress(asyncio.CancelledError):
             while True:

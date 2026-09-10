@@ -9,7 +9,6 @@ import json
 import pytest
 
 from ftmsbridge import server as S
-from ftmsbridge.client import SettingRange
 from support import FakeFtmsClient
 
 

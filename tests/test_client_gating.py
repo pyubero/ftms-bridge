@@ -8,8 +8,6 @@ call would raise trying to do I/O instead of returning a clean rejection.
 """
 from dataclasses import replace
 
-import pytest
-
 from ftmsbridge import control as ctl
 from ftmsbridge.client import (ControlMode, FtmsClient, SettingRange,
                                build_command_plan)
