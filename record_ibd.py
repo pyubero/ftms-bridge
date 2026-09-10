@@ -30,8 +30,8 @@ from bleak_retry_connector import (
     establish_connection,
 )
 
-from ftms_ibd import parse_indoor_bike_data
-from main import _safe_disconnect, scan_for_ftms, select_devices
+from ftmsbridge.discovery import safe_disconnect, scan_for_ftms, select_devices
+from ftmsbridge.ibd import parse_indoor_bike_data
 
 # Standard Bluetooth SIG UUIDs (protocol constants, not device assumptions).
 INDOOR_BIKE_DATA_UUID = "00002ad2-0000-1000-8000-00805f9b34fb"
@@ -134,7 +134,7 @@ async def record(
 
         print(f"Recorded {samples} sample(s) to {out_path}")
     finally:
-        await _safe_disconnect(client)
+        await safe_disconnect(client)
     return 0
 
 

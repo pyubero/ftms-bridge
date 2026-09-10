@@ -32,8 +32,9 @@ from bleak_retry_connector import (
     establish_connection,
 )
 
-import ftms_control as ctl
-from ftms_ibd import parse_indoor_bike_data
+from . import control as ctl
+from .config import DEFAULT_CONFIG, BridgeConfig
+from .ibd import parse_indoor_bike_data
 
 # Standard Bluetooth SIG UUIDs (protocol constants).
 FEATURE_UUID = "00002acc-0000-1000-8000-00805f9b34fb"
@@ -48,24 +49,13 @@ _SETTING_RESISTANCE = 1 << 2
 _SETTING_POWER = 1 << 3
 _SETTING_BIKE_SIMULATION = 1 << 13
 
-CONTROL_TIMEOUT = 5.0
-DISCONNECT_TIMEOUT = 5.0
+# All tunables (control/disconnect timeouts, the M0.5 reconnect schedule, and the
+# telemetry watchdog) now live on BridgeConfig — see config.py. Read them via
+# self._cfg so one typed config surfaces every knob.
 
-# Reconnection schedule (M0.5): fast retries to catch brief mid-session drops,
-# then a slow steady cadence that never gives up while the process runs. Note the
-# per-attempt scan (REACQUIRE_SCAN_TIMEOUT) is what dominates wall-time when the
-# device is truly absent; a brief drop reconnects on the first attempt.
-RECONNECT_FAST_ATTEMPTS = 30
-RECONNECT_FAST_DELAY = 2.0
-RECONNECT_SLOW_DELAY = 10.0
-REACQUIRE_SCAN_TIMEOUT = 3.0
-
-# Telemetry watchdog: BLE's own link-supervision timeout takes ~10-12 s to report
-# a vanished device. FTMS trainers stream Indoor Bike Data continuously (the D100
-# does so even while idle), so a multi-second gap means the link is really gone —
-# we detect that here and reconnect proactively instead of waiting for BlueZ.
-TELEMETRY_STALE_TIMEOUT = 2.0
-TELEMETRY_WATCHDOG_INTERVAL = 0.5
+# Sentinel: distinguishes "caller didn't pass stale_timeout" (use the config
+# value) from an explicit stale_timeout=None (disable the watchdog).
+_USE_CONFIG = object()
 
 
 class ControlMode(Enum):
@@ -124,17 +114,21 @@ class FtmsClient:
     def __init__(self, dev, adv, *,
                  on_event: Callable[[dict], None] | None = None,
                  auto_reconnect: bool = True,
-                 stale_timeout: float | None = TELEMETRY_STALE_TIMEOUT) -> None:
+                 config: BridgeConfig = DEFAULT_CONFIG,
+                 stale_timeout: float | None = _USE_CONFIG) -> None:
         self._dev = dev
         self._adv = adv
+        self._cfg = config
         self._client: BleakClientWithServiceCache | None = None
         self._pending: dict[int, asyncio.Future] = {}
         self._has_control = False
 
         self._on_event = on_event
         self._auto_reconnect = auto_reconnect
-        # None or <=0 disables the watchdog (for devices that pause telemetry idle).
-        self._stale_timeout = stale_timeout if (stale_timeout and stale_timeout > 0) else None
+        # None or <=0 disables the watchdog (for devices that pause telemetry idle);
+        # default comes from the config unless the caller overrides it explicitly.
+        st = config.telemetry_stale_timeout if stale_timeout is _USE_CONFIG else stale_timeout
+        self._stale_timeout = st if (st and st > 0) else None
         self._intentional = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._reconnect_task: asyncio.Task | None = None
@@ -183,7 +177,7 @@ class FtmsClient:
         if old is None:
             return
         with contextlib.suppress(Exception):
-            await asyncio.wait_for(old.disconnect(), DISCONNECT_TIMEOUT)
+            await asyncio.wait_for(old.disconnect(), self._cfg.disconnect_timeout)
 
     async def _establish(self) -> None:
         """(Re)open the connection and restore subscriptions. Used by both the
@@ -219,10 +213,10 @@ class FtmsClient:
         assert self._client is not None
         with contextlib.suppress(Exception):
             await asyncio.wait_for(
-                self._client.stop_notify(CONTROL_POINT_UUID), DISCONNECT_TIMEOUT
+                self._client.stop_notify(CONTROL_POINT_UUID), self._cfg.disconnect_timeout
             )
         try:
-            await asyncio.wait_for(self._client.disconnect(), DISCONNECT_TIMEOUT)
+            await asyncio.wait_for(self._client.disconnect(), self._cfg.disconnect_timeout)
         finally:
             self._has_control = False
 
@@ -254,7 +248,7 @@ class FtmsClient:
             self._emit(type="reconnecting", attempt=attempt)
             try:
                 dev = await BleakScanner.find_device_by_address(
-                    self._dev.address, timeout=REACQUIRE_SCAN_TIMEOUT
+                    self._dev.address, timeout=self._cfg.reacquire_scan_timeout
                 )
                 if dev is not None:
                     self._dev = dev
@@ -266,8 +260,9 @@ class FtmsClient:
                 raise
             except Exception as exc:
                 self._emit(type="reconnect_error", attempt=attempt, error=repr(exc))
-            delay = (RECONNECT_FAST_DELAY if attempt <= RECONNECT_FAST_ATTEMPTS
-                     else RECONNECT_SLOW_DELAY)
+            delay = (self._cfg.reconnect_fast_delay
+                     if attempt <= self._cfg.reconnect_fast_attempts
+                     else self._cfg.reconnect_slow_delay)
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.sleep(delay)
 
@@ -328,7 +323,7 @@ class FtmsClient:
         """Detect a vanished device from a telemetry gap, faster than BLE's own
         link-supervision timeout, and kick off a reconnect proactively."""
         while not self._intentional:
-            await asyncio.sleep(TELEMETRY_WATCHDOG_INTERVAL)
+            await asyncio.sleep(self._cfg.telemetry_watchdog_interval)
             if not self.is_connected or self._last_sample_time is None:
                 continue
             silent = time.monotonic() - self._last_sample_time
@@ -363,7 +358,7 @@ class FtmsClient:
         self._pending[expect_op] = fut
         try:
             await self._client.write_gatt_char(CONTROL_POINT_UUID, command, response=True)
-            return await asyncio.wait_for(fut, CONTROL_TIMEOUT)
+            return await asyncio.wait_for(fut, self._cfg.control_timeout)
         finally:
             self._pending.pop(expect_op, None)
 

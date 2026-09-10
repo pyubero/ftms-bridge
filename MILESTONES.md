@@ -8,7 +8,8 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.7 — Standalone end-to-end acceptance
+**Current focus:** M0.9 — Test suite · Pending on hardware (both code-complete,
+verified offline): the M0.7 acceptance run + the M0.8 BLE smoke.
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -111,24 +112,25 @@ the full design and [`README.md`](./README.md) for scope.
   and the bridge survives both an unplugged trainer and a killed/restarted bridge
   process — all without Godot.
 
-  > **RESUME HERE (next session).** M0.1–M0.6 done + hardware-verified. Telemetry
-  > flow and control round-trip are already proven end-to-end (see M0.6). M0.7 is
-  > the remaining resilience checklist — two scenarios left to run on real hardware:
-  > 1. **Unplugged trainer:** run `python bridge_server.py --allow-control` +
-  >    `python ws_probe.py --cmd set_mode_erg --watts 100`, then drop the trainer.
-  >    Expect (over the WS): `disconnect` (~2 s via watchdog) → `reconnecting` →
-  >    `reconnected` → `mode_restored`, telemetry resumes. Exercises M0.5 through
-  >    the WS layer (not yet watched end-to-end over WebSocket).
-  > 2. **Killed/restarted bridge:** Ctrl-C the server (clean) *and* separately a
-  >    hard `kill -9` (no cleanup); confirm the device is released / recoverable
-  >    each time; restart and confirm a fresh `ws_probe.py` reconnects and streams.
-  >    Watch specifically whether a hard kill leaves a stale BLE link that the next
-  >    start's `close_stale_connections` must clear.
-  >
-  > Decision pending for next session: write a single guided M0.7 acceptance
-  > script that walks these steps and checks the frames (recommended), vs. run the
-  > two scenarios manually with `bridge_server.py` + `ws_probe.py`.
-  > Constraint reminder: trainer must be free (Zwift off); D100 is single-channel.
+  > **RESUME HERE (next session): run the harness on hardware.** The guided
+  > acceptance script is built and offline-verified — `accept_m07.py`. It owns the
+  > `bridge_server.py --allow-control` subprocess, connects a WS probe, and checks
+  > the frame sequence for all three parts, prompting only for the physical
+  > trainer power-off/on it can't automate:
+  >   - Phase A: `connect`+capabilities, telemetry streams, one `set_mode_*`
+  >     round-trips to `control_result accepted` (setpoint picked from the
+  >     device's *reported* range — device-agnostic).
+  >   - Phase B (unplug): `disconnect → reconnecting → reconnected → mode_restored`
+  >     over the WS + telemetry resumes (M0.5 through the WS layer).
+  >   - Phase C (kill/restart): clean SIGINT (expect exit 130) *and* hard SIGKILL,
+  >     each followed by a restart + fresh probe that must stream again — the
+  >     restart is the proof the device was released / the stale BLE link cleared.
+  > Run (trainer free, Zwift off; single-channel D100):
+  >     `python accept_m07.py --address AA:BB:.. `   (exit 0 ⇒ all phases passed)
+  > This box has no Bluetooth service, so the actual hardware run is still
+  > pending; M0.7 is done only once `accept_m07.py` exits 0 on the real trainer.
+  > What's offline-verified so far: imports/CLI, the device-agnostic setpoint
+  > picker, and the frame-matching probe logic.
 
 - [ ] **M0.8 — Production-readiness refactor**
   Consolidate the milestone-driven scripts into a coherent, maintainable package
@@ -142,6 +144,22 @@ the full design and [`README.md`](./README.md) for scope.
   `bridge_server.py`. No behaviour change to the wire protocol or safety gates.
   *Done when:* the bridge runs from one documented entry point with logging + config,
   no functional regressions vs. M0.7, and the dev/CLI tools still work.
+  — code-complete 2026-09-10 (BLE smoke pending — bundled with the M0.7 hardware
+  run below). Consolidated into an `ftmsbridge/` package with one entry point:
+  `python -m ftmsbridge <serve|discover|set-mode|session>` (serve = the live
+  bridge). Added typed `config.BridgeConfig` (frozen; defaults = the old
+  constants) threaded into client+server; `logging` for operational messages
+  (tool output — capability tables, telemetry lines, dry-run byte plans — stays on
+  stdout); deduped scan/select-refuse + signal-guard + mode-dispatch into
+  `discovery.py`/`cli.py`. Old root scripts (main/set_mode/bridge_session/
+  bridge_server) removed; `record_ibd.py`/`ws_probe.py`/`accept_m07.py` stay as
+  root dev tools (imports updated). No wire-protocol or safety-gate change.
+  Offline-verified: package imports/compiles; every subcommand `--help`; set-mode
+  dry-run byte plans byte-identical to pre-refactor (`059600`, `11e8035e012833`);
+  non-integer watts → exit 2; config threads into `FtmsClient`; the BLE-free WS
+  server logic (gating/frames/dispatch/malformed) passes. Pending on hardware: a
+  `discover` + short `session` + the `accept_m07.py` run to confirm no BLE
+  regression (this dev box has no Bluetooth).
 
 - [ ] **M0.9 — Test suite (unit + higher-level)**
   Turn the ad-hoc offline verification scripts into a committed, runnable test

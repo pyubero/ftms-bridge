@@ -1,0 +1,189 @@
+"""Dev/CLI subcommand implementations: discover, set-mode, session.
+
+These are the milestone test tools (M0.2 discovery, M0.4 control, M0.5 session),
+kept as subcommands of the one entry point. The live WebSocket bridge is
+`server.run_server` (the `serve` subcommand). All device plumbing and the mode
+dispatch are shared via `discovery` / `cli`.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+
+from pyftms import FitnessMachine, NotFitnessMachineError, get_client
+
+from .cli import MODES, apply_mode, mode_params
+from .client import ControlMode, FtmsClient, build_command_plan
+from .config import BridgeConfig
+from .discovery import safe_disconnect, select_single_device
+
+log = logging.getLogger(__name__)
+
+# SPECS §2.1 mode model → pyftms setting name → the range key that bounds it.
+# SIM (gradient) surfaces in pyftms as the Indoor Bike Simulation *component*
+# settings (grade / wind_speed / …), so `grade` is the mode indicator; FTMS has
+# no dedicated gradient-range characteristic, so its closest device-reported
+# bound is the inclination range (often absent).
+_DISCOVERY_MODES = (
+    ("ERG (target power)", "target_power", "target_power"),
+    ("RESISTANCE (target level)", "target_resistance", "target_resistance"),
+    ("SIM (gradient)", "grade", "target_inclination"),
+)
+
+
+# ── discover (M0.2) ────────────────────────────────────────────────────────
+def format_capabilities(machine: FitnessMachine) -> str:
+    """Render the connected machine's discovered capabilities as text."""
+    settings = machine.supported_settings
+    ranges = machine.supported_ranges
+
+    lines = [
+        "── Discovered capabilities ─────────────────────────────",
+        f"Machine type : {machine.machine_type.name}",
+        f"Name         : {machine.name}",
+        f"Address      : {machine.address}",
+        f"Device info  : {dict(machine.device_info)}",
+        "Control modes (assumed unsupported until reported):",
+    ]
+    for label, setting_key, range_key in _DISCOVERY_MODES:
+        supported = setting_key in settings
+        rng = ranges.get(range_key)
+        rng_txt = ("no range reported" if rng is None
+                   else f"{rng.min_value}..{rng.max_value} (step {rng.step})")
+        mark = "x" if supported else " "
+        lines.append(f"  [{mark}] {label:<26} range: {rng_txt}")
+
+    lines.append(f"Raw supported settings : {list(settings)}")
+    lines.append("Raw supported ranges   : "
+                 f"{ {k: tuple(v) for k, v in ranges.items()} }")
+    lines.append("────────────────────────────────────────────────────────")
+    return "\n".join(lines)
+
+
+async def run_discover(config: BridgeConfig, address, name) -> int:
+    """Read-only: connect and print the device's reported capabilities.
+
+    Never writes the control point, so it cannot change the trainer's state; the
+    `finally` releases the device on every path.
+    """
+    dev, adv = await select_single_device(config, address, name)
+    try:
+        machine = get_client(dev, adv)
+    except NotFitnessMachineError:
+        log.error("%s advertises FTMS but did not report a machine type in its "
+                  "advertisement; cannot open an FTMS client for it.", dev.address)
+        return 1
+
+    log.info("Connecting to %s [%s]…", dev.name or "<unknown>", dev.address)
+    try:
+        await machine.connect()
+        print(format_capabilities(machine))
+    finally:
+        await safe_disconnect(machine)
+    return 0
+
+
+# ── set-mode (M0.4) ────────────────────────────────────────────────────────
+def print_plan(mode: ControlMode, params: dict) -> None:
+    print("Command plan (opcode + little-endian params):")
+    for label, cmd in build_command_plan(mode, **params):
+        print(f"  {cmd.hex():<20} {label}")
+
+
+async def run_set_mode(config: BridgeConfig, mode: ControlMode, params: dict, *,
+                       execute: bool, observe: float, address, name) -> int:
+    """Set one control mode. DRY RUN by default (just prints the bytes); with
+    `execute` it connects, requests control, writes, and observes briefly."""
+    if not execute:
+        print("DRY RUN — nothing will be sent to the trainer "
+              "(add --execute to go live).\n")
+        print_plan(mode, params)
+        return 0
+
+    dev, adv = await select_single_device(config, address, name)
+    client = FtmsClient(dev, adv, config=config)
+    log.info("Connecting to %s [%s]…", dev.name or "<unknown>", dev.address)
+    try:
+        await client.connect()
+        log.info("Supported: erg=%s resistance=%s sim=%s",
+                 client.supports_erg, client.supports_resistance, client.supports_sim)
+        log.info("Ranges: power=%s resistance=%s",
+                 client.power_range, client.resistance_range)
+        print(f"\nABOUT TO SEND (live) — mode={mode.value} {params}")
+        print_plan(mode, params)
+        print()
+
+        result = await apply_mode(client, mode, params)
+        verdict = "ACCEPTED" if result.accepted else "REJECTED"
+        print(f"→ {verdict}: {result.reason} (result_code={result.result_code!r}); "
+              f"current_mode={client.current_mode.value}")
+
+        if result.accepted and observe > 0:
+            print(f"\nObserving telemetry for {observe:.0f}s (pedal to see the effect)…")
+            t0 = time.monotonic()
+
+            def show(sample: dict) -> None:
+                p = sample.get("power_instant_w")
+                s = sample.get("speed_instant_kmh")
+                print(f"  [{time.monotonic()-t0:5.1f}s] power={p}W speed={s}km/h")
+
+            await client.start_telemetry(show)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(observe)
+            await client.stop_telemetry()
+    finally:
+        await safe_disconnect(client)
+    return 0
+
+
+# ── session (M0.5) ─────────────────────────────────────────────────────────
+def _make_event_printer():
+    def on_event(ev: dict) -> None:
+        t = ev.get("type")
+        if t == "disconnect":
+            log.warning("DISCONNECT (%s) — reconnecting…", ev.get("reason"))
+        elif t == "reconnecting":
+            log.info("reconnect attempt %s", ev["attempt"])
+        elif t == "reconnected":
+            log.info("RECONNECTED (after %s attempt(s))", ev["attempt"])
+        elif t == "mode_restored":
+            log.info("mode restored: %s accepted=%s", ev["mode"], ev["accepted"])
+        elif t == "reconnect_error":
+            log.info("attempt %s failed: %s", ev["attempt"], ev["error"])
+    return on_event
+
+
+async def run_session(config: BridgeConfig, mode_name, value, address, name) -> int:
+    """Long-lived session with auto-reconnect; optionally sets a mode on connect.
+    Streams telemetry until cancelled (Ctrl-C)."""
+    dev, adv = await select_single_device(config, address, name)
+    client = FtmsClient(dev, adv, on_event=_make_event_printer(), config=config)
+    log.info("Connecting to %s [%s]…", dev.name or "<unknown>", dev.address)
+    try:
+        await client.connect()
+        log.info("Connected. Supported: erg=%s resistance=%s sim=%s",
+                 client.supports_erg, client.supports_resistance, client.supports_sim)
+
+        if mode_name:
+            mode = MODES[mode_name]
+            result = await apply_mode(client, mode, mode_params(mode_name, value))
+            log.info("Set %s -> %s", mode.value,
+                     "ACCEPTED" if result.accepted else f"REJECTED: {result.reason}")
+
+        t0 = time.monotonic()
+
+        def show(sample: dict) -> None:
+            p = sample.get("power_instant_w")
+            s = sample.get("speed_instant_kmh")
+            print(f"[{time.monotonic()-t0:6.1f}s] power={p}W speed={s}km/h")
+
+        await client.start_telemetry(show)
+        log.info("Streaming telemetry. Drop the trainer to test reconnect; Ctrl-C to stop.")
+        with contextlib.suppress(asyncio.CancelledError):
+            while True:
+                await asyncio.sleep(3600)
+    finally:
+        await safe_disconnect(client)
+    return 0

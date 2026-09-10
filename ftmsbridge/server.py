@@ -5,9 +5,9 @@ localhost WebSocket that emits telemetry / connect / disconnect / reconnecting /
 reconnected / mode_restored frames as JSON and (optionally) accepts `set_mode_*`
 control commands.
 
-    python bridge_server.py                    # telemetry only (safe default)
-    python bridge_server.py --allow-control    # also accept set_mode_* commands
-    python bridge_server.py --name D100 --port 8765
+    python -m ftmsbridge serve                    # telemetry only (safe default)
+    python -m ftmsbridge serve --allow-control    # also accept set_mode_* commands
+    python -m ftmsbridge serve --name D100 --port 8765
 
 Safety:
 - Bound to 127.0.0.1 only — the trainer is real hardware; control must never be
@@ -34,21 +34,19 @@ the same keys and learn from the value what the device reports).
 """
 from __future__ import annotations
 
-import argparse
 import asyncio
 import contextlib
 import json
-import signal
+import logging
 import time
 
 import websockets
 
-from ftms_client import FtmsClient
-from main import _safe_disconnect, scan_for_ftms, select_devices
+from .client import FtmsClient
+from .config import DEFAULT_CONFIG, BridgeConfig
+from .discovery import safe_disconnect, select_single_device
 
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8765
-DEFAULT_SCAN_TIMEOUT = 10.0
+log = logging.getLogger(__name__)
 
 # Command name → the mode label reported back in control_result frames.
 _COMMAND_MODES = {
@@ -205,8 +203,9 @@ async def handle_command(client: FtmsClient, message: str, *,
 
 
 async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
-                host: str, port: int, allow_control: bool) -> None:
+                config: BridgeConfig = DEFAULT_CONFIG, allow_control: bool) -> None:
     """Run the WebSocket server until cancelled. `client` must be connected."""
+    host, port = config.host, config.port
     loop = asyncio.get_running_loop()
     lock = asyncio.Lock()
     bc_task = asyncio.create_task(broadcaster.run())
@@ -231,8 +230,8 @@ async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
     try:
         async with websockets.serve(handler, host, port):
             mode = "ENABLED" if allow_control else "disabled (telemetry only)"
-            print(f"WebSocket bridge on ws://{host}:{port} — control {mode}")
-            print("Ctrl-C to stop (releases the trainer).")
+            log.info("WebSocket bridge on ws://%s:%s — control %s", host, port, mode)
+            log.info("Ctrl-C to stop (releases the trainer).")
             await asyncio.Future()  # run until cancelled
     finally:
         bc_task.cancel()
@@ -240,64 +239,25 @@ async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
             await bc_task
 
 
-async def run(args) -> int:
-    print(f"Scanning for FTMS devices ({args.scan_timeout:.0f}s)…")
-    devices = select_devices(await scan_for_ftms(args.scan_timeout),
-                             args.address, args.name)
-    if not devices:
-        print("No matching FTMS device found.")
-        return 1
-    if len(devices) > 1:
-        print(f"{len(devices)} FTMS devices found; refusing to pick one. "
-              "Select one with --address (or --name):")
-        for dev, _ in devices:
-            print(f"  {dev.address}  {dev.name}")
-        return 2
+async def run_server(config: BridgeConfig, *, allow_control: bool,
+                     address: str | None = None, name: str | None = None) -> int:
+    """Select the trainer, connect, and serve the WebSocket until cancelled.
 
-    dev, adv = devices[0]
+    Device selection (scan + refuse-if-ambiguous) is delegated to
+    `select_single_device`, which raises `DeviceSelectionError` — the CLI guard
+    turns that into the right exit code. The `finally` always releases the device.
+    """
+    dev, adv = await select_single_device(config, address, name)
     broadcaster = Broadcaster()
     loop = asyncio.get_running_loop()
-    client = FtmsClient(dev, adv, on_event=broadcaster.event_handler(loop))
-    print(f"Connecting to {dev.name or '<unknown>'} [{dev.address}]…")
+    client = FtmsClient(dev, adv, on_event=broadcaster.event_handler(loop),
+                        config=config)
+    log.info("Connecting to %s [%s]…", dev.name or "<unknown>", dev.address)
     try:
         await client.connect()
-        print(f"Connected. Supported: erg={client.supports_erg} "
-              f"resistance={client.supports_resistance} sim={client.supports_sim}")
-        await serve(client, broadcaster, host=args.host, port=args.port,
-                    allow_control=args.allow_control)
+        log.info("Connected. Supported: erg=%s resistance=%s sim=%s",
+                 client.supports_erg, client.supports_resistance, client.supports_sim)
+        await serve(client, broadcaster, config=config, allow_control=allow_control)
     finally:
-        await _safe_disconnect(client)
+        await safe_disconnect(client)
     return 0
-
-
-def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="FTMS bridge WebSocket server (M0.6).")
-    p.add_argument("--host", default=DEFAULT_HOST,
-                   help=f"Bind host (default {DEFAULT_HOST}; localhost-only for safety).")
-    p.add_argument("--port", type=int, default=DEFAULT_PORT)
-    p.add_argument("--allow-control", action="store_true",
-                   help="Accept set_mode_* commands (default: telemetry only).")
-    p.add_argument("--address")
-    p.add_argument("--name")
-    p.add_argument("--scan-timeout", type=float, default=DEFAULT_SCAN_TIMEOUT)
-    return p.parse_args()
-
-
-async def main_async(args) -> int:
-    task = asyncio.current_task()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        with contextlib.suppress(NotImplementedError):
-            loop.add_signal_handler(sig, task.cancel)
-    try:
-        return await run(args)
-    except asyncio.CancelledError:
-        print("\nInterrupted — releasing device.")
-        return 130
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(asyncio.run(main_async(parse_args())))
-    except KeyboardInterrupt:
-        raise SystemExit(130)
