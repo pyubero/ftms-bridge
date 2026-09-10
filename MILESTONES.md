@@ -8,7 +8,7 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.4 — Control point (mode model)
+**Current focus:** M0.5 — Reconnection
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -56,12 +56,18 @@ the full design and [`README.md`](./README.md) for scope.
   parser reads the declared fields and ignores the tail. Cadence/HR absent on this
   device (Feature declares neither); parser reports them only when the device does.
 
-- [ ] **M0.4 — Control point (mode model)**
+- [x] **M0.4 — Control point (mode model)**
   Implement `set_mode_erg` / `set_mode_resistance` / `set_mode_sim` as
   mutually-exclusive modes; write to the FTMS control point.
   *Done when:* each supported mode round-trips against real hardware (command →
   acknowledged → observable effect), and an unsupported mode is reported as
   rejected rather than crashing. *(Needs the trainer free — see note below.)*
+  — done 2026-09-10: against the real trainer, ERG 150 W locked power to ~150 W
+  (independent of cadence), RESISTANCE 5 and SIM 3.0% each acked SUCCESS with a
+  mode-correct effect; out-of-range (9999 W) rejected without sending any bytes.
+  Our own `ftms_control.py`/`ftms_client.py` (Request Control → setpoint → wait
+  for indication); no pyftms at runtime. `set_mode.py` is dry-run unless
+  `--execute`.
 
 - [ ] **M0.5 — Reconnection**
   Automatic background reconnect on unexpected disconnect (exponential backoff,
