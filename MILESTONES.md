@@ -8,8 +8,9 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.9 — Test suite · Pending on hardware (both code-complete,
-verified offline): the M0.7 acceptance run + the M0.8 BLE smoke.
+**Current focus:** M0.10 — Packaging, distribution & deployment · Pending on
+hardware (code-complete, verified offline): the M0.7 acceptance run + the M0.8
+BLE smoke.
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -161,7 +162,7 @@ verified offline): the M0.7 acceptance run + the M0.8 BLE smoke.
   `discover` + short `session` + the `accept_m07.py` run to confirm no BLE
   regression (this dev box has no Bluetooth).
 
-- [ ] **M0.9 — Test suite (unit + higher-level)**
+- [x] **M0.9 — Test suite (unit + higher-level)**
   Turn the ad-hoc offline verification scripts into a committed, runnable test
   suite. Unit: pure modules already isolated for this — `ftms_ibd.py`,
   `ftms_control.py` (encode/decode byte-exactness), telemetry normalization,
@@ -172,6 +173,22 @@ verified offline): the M0.7 acceptance run + the M0.8 BLE smoke.
   (pytest) and wire it into the env.
   *Done when:* `pytest` runs green from a clean env, covers every pure module plus
   the WS server integration path, and needs no real hardware.
+  — done 2026-09-10: `pytest` green (59 passed, no hardware) via pytest +
+  pytest-asyncio (pinned in `environment.yml`; config in `pytest.ini`,
+  `asyncio_mode=auto`). `tests/`: `test_ibd.py` (parser: flag inversion, scaling,
+  leftover/truncation, D100 ref packet), `test_control.py` (encoder byte-exactness
+  incl. `059600`/`11e8035e012833` + validation + response decode), `test_client_
+  gating.py` (real FtmsClient reject-before-I/O for unsupported/out-of-range +
+  build_command_plan + config threading), `test_discovery.py` (address/name filter
+  + refuse-if-ambiguous → DeviceSelectionError codes 1/2), `test_cli.py`
+  (mode_params/config_from_args/guard exit-code mapping/apply_mode), `test_server.py`
+  (frame shaping + null normalization + command gating), and `test_ws_integration.py`
+  (real `websockets` ↔ real `serve()` on an ephemeral port with a fake client:
+  connect greeting, telemetry + event fan-out incl. reconnect/mode_restored,
+  control opt-in gating, malformed input). Shared fake + WS harness in
+  `tests/support.py`. Not unit-tested (needs BLE, not pure): the FtmsClient
+  connect/reconnect I/O paths and the run_* orchestration in `commands.py`/
+  `server.py` — thin wrappers over tested units. Run: `pytest`.
 
 - [ ] **M0.10 — Packaging, distribution & deployment**
   Make the bridge installable and runnable by someone who isn't us. Scope: finalise
