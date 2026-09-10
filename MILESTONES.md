@@ -8,7 +8,7 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.5 — Reconnection
+**Current focus:** M0.6 — WebSocket server
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -69,17 +69,31 @@ the full design and [`README.md`](./README.md) for scope.
   for indication); no pyftms at runtime. `set_mode.py` is dry-run unless
   `--execute`.
 
-- [ ] **M0.5 — Reconnection**
+- [x] **M0.5 — Reconnection**
   Automatic background reconnect on unexpected disconnect (exponential backoff,
   capped attempts).
   *Done when:* pulling the trainer away mid-session triggers backoff retries and a
   clean recovery once it returns, without manual intervention.
+  — done 2026-09-10: dropping the real trainer mid-session fired `disconnect`,
+  retried, reconnected, re-asserted control and re-applied ERG 120 W, and resumed
+  a clean single telemetry stream — no manual step. Schedule is fixed-cadence
+  (30×2s then 10s forever), not exponential/capped — deliberate (see arch log).
+  Fixed a BlueZ duplicate-notification-after-reconnect bug via explicit old-client
+  teardown + current-client identity guard in `ftms_client.py`.
 
 - [ ] **M0.6 — WebSocket server**
   Serve `ws://127.0.0.1:8765`: emit telemetry / connect / disconnect /
   reconnecting / control_result frames as JSON, and accept `set_mode_*` commands.
   *Done when:* a plain WebSocket client (e.g. a one-off script) receives telemetry
   frames and can issue a `set_mode_*` command that reaches the trainer.
+  Open questions to decide before building:
+  - Control safety: should the server require an explicit opt-in flag to *accept*
+    control commands (telemetry-only by default), or accept `set_mode_*` on
+    localhost out of the box? (Client-side capability + range gating stays either
+    way.)
+  - Missing fields: send `"cadence": null` when the device doesn't report it
+    (proposed, device-agnostic) vs omit the key. Same question for other absent
+    fields (e.g. heart_rate).
 
 - [ ] **M0.7 — Standalone end-to-end acceptance (no Godot)**
   Exercise the whole bridge as one process.

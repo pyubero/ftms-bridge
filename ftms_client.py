@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from enum import Enum
 from typing import Callable, NamedTuple
 
+from bleak import BleakScanner
 from bleak_retry_connector import (
     BleakClientWithServiceCache,
     close_stale_connections,
@@ -48,6 +50,22 @@ _SETTING_BIKE_SIMULATION = 1 << 13
 
 CONTROL_TIMEOUT = 5.0
 DISCONNECT_TIMEOUT = 5.0
+
+# Reconnection schedule (M0.5): fast retries to catch brief mid-session drops,
+# then a slow steady cadence that never gives up while the process runs. Note the
+# per-attempt scan (REACQUIRE_SCAN_TIMEOUT) is what dominates wall-time when the
+# device is truly absent; a brief drop reconnects on the first attempt.
+RECONNECT_FAST_ATTEMPTS = 30
+RECONNECT_FAST_DELAY = 2.0
+RECONNECT_SLOW_DELAY = 10.0
+REACQUIRE_SCAN_TIMEOUT = 3.0
+
+# Telemetry watchdog: BLE's own link-supervision timeout takes ~10-12 s to report
+# a vanished device. FTMS trainers stream Indoor Bike Data continuously (the D100
+# does so even while idle), so a multi-second gap means the link is really gone —
+# we detect that here and reconnect proactively instead of waiting for BlueZ.
+TELEMETRY_STALE_TIMEOUT = 2.0
+TELEMETRY_WATCHDOG_INTERVAL = 0.5
 
 
 class ControlMode(Enum):
@@ -103,12 +121,28 @@ def build_command_plan(mode: ControlMode, **params) -> list[tuple[str, bytes]]:
 
 
 class FtmsClient:
-    def __init__(self, dev, adv) -> None:
+    def __init__(self, dev, adv, *,
+                 on_event: Callable[[dict], None] | None = None,
+                 auto_reconnect: bool = True,
+                 stale_timeout: float | None = TELEMETRY_STALE_TIMEOUT) -> None:
         self._dev = dev
         self._adv = adv
         self._client: BleakClientWithServiceCache | None = None
         self._pending: dict[int, asyncio.Future] = {}
         self._has_control = False
+
+        self._on_event = on_event
+        self._auto_reconnect = auto_reconnect
+        # None or <=0 disables the watchdog (for devices that pause telemetry idle).
+        self._stale_timeout = stale_timeout if (stale_timeout and stale_timeout > 0) else None
+        self._intentional = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._reconnect_task: asyncio.Task | None = None
+        self._watchdog_task: asyncio.Task | None = None
+        self._last_sample_time: float | None = None
+        self._caps_read = False
+        self._telemetry_cb: Callable[[dict], None] | None = None
+        self._last_command: tuple[ControlMode, bytes] | None = None
 
         self.current_mode = ControlMode.NONE
         self.supports_erg = False
@@ -126,16 +160,60 @@ class FtmsClient:
     def address(self) -> str:
         return self._dev.address
 
+    def _emit(self, **event) -> None:
+        if self._on_event is not None:
+            with contextlib.suppress(Exception):
+                self._on_event(event)
+
     async def connect(self) -> None:
+        self._intentional = False
+        self._loop = asyncio.get_running_loop()
+        await self._establish()
+
+    async def _teardown_client(self) -> None:
+        """Best-effort close of the previous client before opening a new one.
+
+        Clearing `self._client` first means the dead client's own disconnect
+        callback is ignored (see `_on_ble_disconnect`), and disconnecting it drops
+        any lingering notification subscription that would otherwise cause
+        duplicate telemetry after a reconnect.
+        """
+        old = self._client
+        self._client = None
+        if old is None:
+            return
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(old.disconnect(), DISCONNECT_TIMEOUT)
+
+    async def _establish(self) -> None:
+        """(Re)open the connection and restore subscriptions. Used by both the
+        initial connect and each reconnect attempt."""
+        await self._teardown_client()
         await close_stale_connections(self._dev)
         self._client = await establish_connection(
-            BleakClientWithServiceCache, self._dev, self._dev.name or self._dev.address
+            BleakClientWithServiceCache, self._dev,
+            self._dev.name or self._dev.address,
+            disconnected_callback=self._on_ble_disconnect,
         )
-        await self._read_capabilities()
+        if not self._caps_read:
+            await self._read_capabilities()
+            self._caps_read = True
         # Subscribe to control-point response indications before any write.
         await self._client.start_notify(CONTROL_POINT_UUID, self._on_control_indication)
+        if self._telemetry_cb is not None:
+            await self._subscribe_telemetry()
 
     async def disconnect(self) -> None:
+        # Intentional teardown: stop auto-reconnect first so the disconnect
+        # callback doesn't kick off a reconnect loop.
+        self._intentional = True
+        for task_attr in ("_reconnect_task", "_watchdog_task"):
+            task = getattr(self, task_attr)
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+                setattr(self, task_attr, None)
         if not self.is_connected:
             return
         assert self._client is not None
@@ -147,6 +225,61 @@ class FtmsClient:
             await asyncio.wait_for(self._client.disconnect(), DISCONNECT_TIMEOUT)
         finally:
             self._has_control = False
+
+    # ── reconnection (M0.5) ───────────────────────────────────────────────
+    def _on_ble_disconnect(self, client) -> None:
+        # Sync callback from bleak. Ignore callbacks from a superseded client
+        # (e.g. the old one we tear down while reconnecting) — only the current
+        # connection's drop counts.
+        if client is not self._client:
+            return
+        self._has_control = False
+        if self._intentional or not self._auto_reconnect:
+            return
+        self._emit(type="disconnect", reason="unexpected")
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self._launch_reconnect)
+
+    def _launch_reconnect(self) -> None:
+        if self._intentional:
+            return
+        if self._reconnect_task is None or self._reconnect_task.done():
+            assert self._loop is not None
+            self._reconnect_task = self._loop.create_task(self._reconnect_loop())
+
+    async def _reconnect_loop(self) -> None:
+        attempt = 0
+        while not self._intentional:
+            attempt += 1
+            self._emit(type="reconnecting", attempt=attempt)
+            try:
+                dev = await BleakScanner.find_device_by_address(
+                    self._dev.address, timeout=REACQUIRE_SCAN_TIMEOUT
+                )
+                if dev is not None:
+                    self._dev = dev
+                    await self._establish()
+                    self._emit(type="reconnected", attempt=attempt)
+                    await self._restore_session()
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._emit(type="reconnect_error", attempt=attempt, error=repr(exc))
+            delay = (RECONNECT_FAST_DELAY if attempt <= RECONNECT_FAST_ATTEMPTS
+                     else RECONNECT_SLOW_DELAY)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(delay)
+
+    async def _restore_session(self) -> None:
+        # A fresh connection has no control grant; re-assert control and re-apply
+        # the last active mode so ERG/SIM resume without manual intervention.
+        self._has_control = False
+        if self._last_command is not None:
+            mode, command = self._last_command
+            result = await self._apply(mode, command)
+            self._emit(type="mode_restored", mode=mode.value,
+                       accepted=result.accepted)
 
     # ── capabilities ──────────────────────────────────────────────────────
     async def _read_capabilities(self) -> None:
@@ -172,13 +305,39 @@ class FtmsClient:
 
     # ── telemetry ─────────────────────────────────────────────────────────
     async def start_telemetry(self, on_sample: Callable[[dict], None]) -> None:
+        # Remember the sink so a reconnect re-subscribes automatically.
+        self._telemetry_cb = on_sample
+        await self._subscribe_telemetry()
+        if self._stale_timeout is not None and self._watchdog_task is None:
+            self._watchdog_task = asyncio.create_task(self._telemetry_watchdog())
+
+    async def _subscribe_telemetry(self) -> None:
         assert self._client is not None
+        # Fresh baseline so the watchdog gives a grace period after (re)subscribe.
+        self._last_sample_time = time.monotonic()
 
         def _cb(_char, data: bytearray) -> None:
+            self._last_sample_time = time.monotonic()
             with contextlib.suppress(Exception):
-                on_sample(parse_indoor_bike_data(bytes(data)))
+                assert self._telemetry_cb is not None
+                self._telemetry_cb(parse_indoor_bike_data(bytes(data)))
 
         await self._client.start_notify(INDOOR_BIKE_DATA_UUID, _cb)
+
+    async def _telemetry_watchdog(self) -> None:
+        """Detect a vanished device from a telemetry gap, faster than BLE's own
+        link-supervision timeout, and kick off a reconnect proactively."""
+        while not self._intentional:
+            await asyncio.sleep(TELEMETRY_WATCHDOG_INTERVAL)
+            if not self.is_connected or self._last_sample_time is None:
+                continue
+            silent = time.monotonic() - self._last_sample_time
+            if silent > self._stale_timeout:
+                self._last_sample_time = None  # prevent repeat firing
+                self._emit(type="disconnect",
+                           reason=f"no telemetry for {silent:.1f}s (stale)")
+                await self._teardown_client()
+                self._launch_reconnect()
 
     async def stop_telemetry(self) -> None:
         if self.is_connected:
@@ -224,6 +383,8 @@ class FtmsClient:
         result = await self._write_and_wait(command)
         if result == ctl.ResultCode.SUCCESS:
             self.current_mode = mode
+            # Remember it so a reconnect can re-apply the active setpoint.
+            self._last_command = (mode, command)
             return ModeResult(True, mode, "accepted", result)
         return ModeResult(False, mode, f"rejected by device ({result!r})", result)
 
