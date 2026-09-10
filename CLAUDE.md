@@ -16,6 +16,10 @@
 - M0.3 blocker: `machine.connect()` auto-subscribes to Indoor Bike Data, and pyftms trips on the D100's packet — `AssertionError` at `models/realtime_data/common.py` (`assert not src.read()`, i.e. unparsed trailing bytes). Start M0.3 here.
 - SAFETY (do not weaken): the trainer is single-channel, so always release it. Every connected lifecycle must `_safe_disconnect` in a `finally` (bounded by `DISCONNECT_TIMEOUT`); SIGINT/SIGTERM are turned into task cancellation so cleanup still runs. Never auto-pick among multiple FTMS devices — refuse and require `--address`/`--name`.
 - SAFETY: control-point writes can misconfigure/brick hardware — gate them behind capability + range checks (M0.4). M0.2/M0.3 are read-only.
+- M0.3 files: `ftms_ibd.py` = in-house Indoor Bike Data (0x2AD2) parser (pyftms's crashes on the D100); `record_ibd.py` = bleak-direct recorder that streams live samples + writes `ibd-<epoch>.jsonl` for analysis. Run: `python record_ibd.py --duration 30` while pedalling.
+- pyftms IBD parse order is spec-correct (handles inverted bit-0 More Data via `mask ^= 1`); the D100 crash is unparsed trailing bytes — our parser records them as `leftover_hex` instead of asserting.
+- D100 IBD packet (reference; DO NOT hardcode — parser stays generic): 16 bytes, `flags=0x0040` = speed[2-3]×0.01 km/h + power[4-5] W (both standard FTMS); trailing 10 bytes proprietary (Zwift Ed.): [6-7]≈1.355×speed (redundant), [8-15] constants. Feature `014000000ca00000` = AVG_SPEED+POWER only → no cadence/HR on this device.
+- pyftms telemetry is UNUSABLE for the D100 (asserts on the proprietary tail). Bridge telemetry must not rely on pyftms's IBD subscription — use our `ftms_ibd.py`. Capability discovery + control-point encoding via pyftms are unaffected.
 
 ## Architecture Decisions
 *(Log of important architecture/approach discussions with the programmer. One line per decision: what was decided and why, not the full discussion.)*
@@ -24,6 +28,7 @@ Format: `YYYY-MM-DD — decision — reason`
 
 - 2026-09-10 — deps pinned via conda `environment.yml` (not requirements.txt/pyproject) — matches existing conda workflow; clean `conda env create` is the M0.1 install check.
 - 2026-09-10 — guaranteed device release (finally + bounded disconnect + signal→cancel) and refuse-on-ambiguous-device selection — single-channel trainer must never be left held or connected to the wrong device.
+- 2026-09-10 — live bridge owns its own bleak + bleak-retry-connector connection and speaks FTMS directly (our `ftms_ibd.py` + hand-rolled control point); pyftms NOT used at runtime (kept only for the M0.2 discovery tool) — pyftms can't own the single shared connection without crashing on the D100's proprietary telemetry tail. Overrides SPECS §3.2's pyftms choice.
 
 ## Self-Update Rule
 Before finishing your turn:

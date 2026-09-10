@@ -8,7 +8,7 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.3 — Telemetry parse
+**Current focus:** M0.4 — Control point (mode model)
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -43,11 +43,18 @@ the full design and [`README.md`](./README.md) for scope.
   `indoor_bike_simulation` key. Known M0.3 issue observed: pyftms raises
   `AssertionError` parsing the D100's Indoor Bike Data (leftover bytes).
 
-- [ ] **M0.3 — Telemetry parse**
+- [x] **M0.3 — Telemetry parse**
   Parse Indoor Bike Data (power, cadence, speed, heart rate if the device reports
   it) and print each sample.
   *Done when:* live samples stream to the console at the device's native cadence
   with a monotonic timestamp per sample.
+  — done 2026-09-10: `record_ibd.py` streamed 120 live samples (~4 Hz) from the
+  real trainer, each with a monotonic timestamp, parsed by our own `ftms_ibd.py`.
+  Finding: the D100 sends a fixed 16-byte packet with `flags=0x0040` (speed×0.01
+  km/h + power W, both standard FTMS) followed by 10 undeclared proprietary bytes
+  ([6-7]=1.355×speed redundant; [8-15] constants) — pyftms asserts on those; our
+  parser reads the declared fields and ignores the tail. Cadence/HR absent on this
+  device (Feature declares neither); parser reports them only when the device does.
 
 - [ ] **M0.4 — Control point (mode model)**
   Implement `set_mode_erg` / `set_mode_resistance` / `set_mode_sim` as
