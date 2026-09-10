@@ -8,7 +8,7 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.2 — Scan + connect + capability discovery
+**Current focus:** M0.3 — Telemetry parse
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -29,12 +29,19 @@ the full design and [`README.md`](./README.md) for scope.
   `ftms-bridge` env; `import bleak, pyftms, websockets` succeeds, `pip check` is
   clean, and `python main.py` prints its startup line and exits 0.
 
-- [ ] **M0.2 — Scan + connect + capability discovery**
+- [x] **M0.2 — Scan + connect + capability discovery**
   Scan for and connect to the trainer over BLE; read the Fitness Machine Feature
   and Supported Range characteristics.
   *Done when:* connecting to the real trainer prints the discovered capability
   flags and ranges (target power / resistance / gradient), assumed-false until
   reported.
+  — done 2026-09-10: `python main.py` connected to the real trainer
+  (VANRYSEL-HT-6849, Decathlon) and printed machine type, device info, and
+  ERG (50–600 W) / RESISTANCE (0–10) / SIM (grade) flags + ranges read from the
+  device's own FTMS characteristics. Note: SIM support surfaces as the Indoor
+  Bike Simulation component settings (grade/wind/…), not a literal
+  `indoor_bike_simulation` key. Known M0.3 issue observed: pyftms raises
+  `AssertionError` parsing the D100's Indoor Bike Data (leftover bytes).
 
 - [ ] **M0.3 — Telemetry parse**
   Parse Indoor Bike Data (power, cadence, speed, heart rate if the device reports

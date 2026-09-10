@@ -1,5 +1,8 @@
 # Cycling Simulator — FTMS Interface Prototype
 
+D100's address: 94:05:BB:04:49:68
+
+
 ## 1. Motivation
 
 Build a Godot-based cycling simulator controlled by a real FTMS-compatible
