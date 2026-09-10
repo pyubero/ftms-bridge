@@ -1,0 +1,10 @@
+name: ftms-bridge
+dependencies:
+  # 3.12, not 3.11: pyftms 0.2.20 imports typing.override (Python 3.12+),
+  # despite declaring Requires-Python >=3.11. Its <3.13 cap still holds.
+  - python=3.12
+  - pip
+  - pip:
+      - bleak==3.0.2
+      - pyftms==0.2.20
+      - websockets==17.1

@@ -1,0 +1,89 @@
+# Milestones
+
+Progress tracker for the FTMS bridge (Phase 0). See [`SPECS.md`](./SPECS.md) for
+the full design and [`README.md`](./README.md) for scope.
+
+> **Keep this file honest.** When a milestone is finished: tick its checkbox, add
+> a one-line `— done YYYY-MM-DD:` note saying what actually proved it, and move
+> **Current focus** to the next milestone. A milestone counts as done only when
+> its *done when* criterion is met — not when the code merely exists.
+
+**Current focus:** M0.2 — Scan + connect + capability discovery
+
+> **Device-agnostic invariant (applies to every milestone).** The bridge must work
+> with any FTMS-compliant trainer. Discover capabilities, ranges, and available
+> fields at runtime from the device's own FTMS characteristics — never hardcode
+> assumptions from the D100 (or any model). The D100 is only our development
+> device.
+
+---
+
+## Phase 0 — Python bridge (this folder, active)
+
+- [x] **M0.1 — Scaffolding**
+  Project skeleton: dependencies (`bleak`, `pyftms`, `websockets`) pinned in an
+  env/requirements file, plus a runnable entry point.
+  *Done when:* the project installs into a clean env and the entry point starts
+  and exits cleanly (even as a no-op).
+  — done 2026-09-10: `conda env create -f environment.yml` builds a fresh
+  `ftms-bridge` env; `import bleak, pyftms, websockets` succeeds, `pip check` is
+  clean, and `python main.py` prints its startup line and exits 0.
+
+- [ ] **M0.2 — Scan + connect + capability discovery**
+  Scan for and connect to the trainer over BLE; read the Fitness Machine Feature
+  and Supported Range characteristics.
+  *Done when:* connecting to the real trainer prints the discovered capability
+  flags and ranges (target power / resistance / gradient), assumed-false until
+  reported.
+
+- [ ] **M0.3 — Telemetry parse**
+  Parse Indoor Bike Data (power, cadence, speed, heart rate if the device reports
+  it) and print each sample.
+  *Done when:* live samples stream to the console at the device's native cadence
+  with a monotonic timestamp per sample.
+
+- [ ] **M0.4 — Control point (mode model)**
+  Implement `set_mode_erg` / `set_mode_resistance` / `set_mode_sim` as
+  mutually-exclusive modes; write to the FTMS control point.
+  *Done when:* each supported mode round-trips against real hardware (command →
+  acknowledged → observable effect), and an unsupported mode is reported as
+  rejected rather than crashing. *(Needs the trainer free — see note below.)*
+
+- [ ] **M0.5 — Reconnection**
+  Automatic background reconnect on unexpected disconnect (exponential backoff,
+  capped attempts).
+  *Done when:* pulling the trainer away mid-session triggers backoff retries and a
+  clean recovery once it returns, without manual intervention.
+
+- [ ] **M0.6 — WebSocket server**
+  Serve `ws://127.0.0.1:8765`: emit telemetry / connect / disconnect /
+  reconnecting / control_result frames as JSON, and accept `set_mode_*` commands.
+  *Done when:* a plain WebSocket client (e.g. a one-off script) receives telemetry
+  frames and can issue a `set_mode_*` command that reaches the trainer.
+
+- [ ] **M0.7 — Standalone end-to-end acceptance (no Godot)**
+  Exercise the whole bridge as one process.
+  *Done when:* telemetry flows to a WebSocket client, control commands round-trip,
+  and the bridge survives both an unplugged trainer and a killed/restarted bridge
+  process — all without Godot.
+
+---
+
+## Later phases (tracked, deferred — not worked in this folder)
+
+Reference only; these belong to the Godot side and follow-up specs. Do not start
+them here. See [`SPECS.md §4`](./SPECS.md).
+
+- [ ] **Phase 1** — GDScript `FTMSDevice` (WebSocket client) + `CyclingInput` +
+  stub `BikeController`; prove telemetry and mode-switching round-trip end-to-end.
+- [ ] **Phase 2** — `DebugKeyboardInput` alternative source; confirm
+  `BikeController` is source-agnostic. *(The prototype's primary success criterion.)*
+- [ ] **Phase 3** — Evaluate whether the API shape held up, before any native
+  GDExtension / BLE-GATT work begins.
+
+---
+
+> **Hardware note:** the Van Rysel D100 (our *development* device — the bridge
+> itself is device-agnostic) is single-channel BLE, so only one app can hold the
+> trainer at a time. M0.4 and M0.7 require Zwift (or any other client) to be
+> disconnected first.

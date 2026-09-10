@@ -75,6 +75,14 @@ That dual role is why "server" alone is ambiguous — hence "bridge."
 {"cmd": "set_mode_sim", "grade": 3.5}
 ```
 
+**Device-agnostic by design.** The bridge must work with **any** FTMS-compliant
+trainer — not just our development hardware. It never assumes anything from a
+device's name or model: every capability, range, and reported field is discovered
+at runtime from the device's own FTMS characteristics, and the bridge adapts to
+whatever the connected device actually supports. The *Van Rysel D100 (Zwift
+Edition)* is only the device we happen to develop against; its specific quirks must
+never be baked in as assumptions.
+
 **Libraries:** `bleak` (cross-platform BLE), `pyftms` (FTMS protocol parsing —
 Indoor Bike, control point, feature/range), `websockets` (transport).
 
@@ -82,12 +90,13 @@ Indoor Bike, control point, feature/range), `websockets` (transport).
 
 - **Prototype only.** The wire contract and behavior may change until it feels
   right to build a game against; nothing here is a stable API.
-- **Hardware-shaped.** Development targets the *Van Rysel D100 (Zwift Edition)*:
-  BLE only (no ANT+), **single-channel** (one app connects at a time — Zwift and
-  this bridge can't both hold the trainer), max ~600 W, simulated grade capped
-  around **~6%**, power accuracy ±5%, and **no built-in cadence sensor**. Capability
-  flags and ranges come from the device, not from assumptions, so behavior on
-  other trainers will differ.
+- **Development hardware ≠ target hardware.** We develop against the *Van Rysel
+  D100 (Zwift Edition)* — BLE only (no ANT+), **single-channel** (one app connects
+  at a time, so Zwift and this bridge can't both hold the trainer), max ~600 W,
+  simulated grade capped around **~6%**, power accuracy ±5%, no built-in cadence
+  sensor. These are the *D100's* limits, not the bridge's: they're discovered at
+  runtime and will differ on every other device. The bridge itself targets any
+  FTMS trainer (see "Device-agnostic by design" above).
 - **Platforms:** Windows + Linux only for the prototype.
 - **Heart rate** is read opportunistically *only* if the FTMS device reports it;
   no separate HR strap.
