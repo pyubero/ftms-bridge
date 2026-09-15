@@ -8,9 +8,8 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.10 — Packaging, distribution & deployment · Pending on
-hardware (code-complete, verified offline): the M0.7 acceptance run + the M0.8
-BLE smoke.
+**Current focus:** M0.10 — Packaging, distribution & deployment. (M0.7 acceptance
+and the bundled M0.8 BLE smoke both PASSED on hardware 2026-09-15.)
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -107,33 +106,26 @@ BLE smoke.
   - Missing fields: send them as **`null`** (never omit the key), so consumers
     always see a stable set of telemetry keys (power/cadence/speed/heart_rate).
 
-- [ ] **M0.7 — Standalone end-to-end acceptance (no Godot)**
+- [x] **M0.7 — Standalone end-to-end acceptance (no Godot)**
   Exercise the whole bridge as one process.
   *Done when:* telemetry flows to a WebSocket client, control commands round-trip,
   and the bridge survives both an unplugged trainer and a killed/restarted bridge
   process — all without Godot.
+  — done 2026-09-15: `accept_m07.py` exited 0 (all phases) against the real
+  trainer (VANRYSEL-HT-6849, 94:05:BB:04:49:68). A: connect+capabilities (ERG
+  50–600 W, RESISTANCE 0–10, SIM), telemetry streamed, `set_mode_erg` →
+  `control_result accepted` (code 1). B: power-off → `disconnect`/`reconnecting`,
+  power-on → `reconnected`/`mode_restored`/telemetry resumed. C: clean SIGINT
+  (exit 130 + restart streamed) *and* hard SIGKILL (restart streamed). The
+  SIGKILL case needed real fixes found only on hardware: (1) the WS socket opens
+  only after scan+BLE connect, so `accept_m07`'s socket-open wait is now
+  `scan_timeout + BLE_CONNECT_MARGIN`; (2) after a hard kill BlueZ keeps the ACL
+  link (`Connected: yes`) so the trainer never re-advertises and can't self-heal
+  — `select_single_device` now force-releases the stale link on an empty scan via
+  `bluetoothctl disconnect <MAC>` (`_force_release_stale_link`), then re-scans
+  (~22s recovery). Adds a `bluez-utils`/`bluetoothctl` runtime dep (note for M0.10).
 
-  > **RESUME HERE (next session): run the harness on hardware.** The guided
-  > acceptance script is built and offline-verified — `accept_m07.py`. It owns the
-  > `bridge_server.py --allow-control` subprocess, connects a WS probe, and checks
-  > the frame sequence for all three parts, prompting only for the physical
-  > trainer power-off/on it can't automate:
-  >   - Phase A: `connect`+capabilities, telemetry streams, one `set_mode_*`
-  >     round-trips to `control_result accepted` (setpoint picked from the
-  >     device's *reported* range — device-agnostic).
-  >   - Phase B (unplug): `disconnect → reconnecting → reconnected → mode_restored`
-  >     over the WS + telemetry resumes (M0.5 through the WS layer).
-  >   - Phase C (kill/restart): clean SIGINT (expect exit 130) *and* hard SIGKILL,
-  >     each followed by a restart + fresh probe that must stream again — the
-  >     restart is the proof the device was released / the stale BLE link cleared.
-  > Run (trainer free, Zwift off; single-channel D100):
-  >     `python accept_m07.py --address AA:BB:.. `   (exit 0 ⇒ all phases passed)
-  > This box has no Bluetooth service, so the actual hardware run is still
-  > pending; M0.7 is done only once `accept_m07.py` exits 0 on the real trainer.
-  > What's offline-verified so far: imports/CLI, the device-agnostic setpoint
-  > picker, and the frame-matching probe logic.
-
-- [ ] **M0.8 — Production-readiness refactor**
+- [x] **M0.8 — Production-readiness refactor**
   Consolidate the milestone-driven scripts into a coherent, maintainable package
   now that the design has stabilised through M0.7. Likely scope (confirm before
   starting — keep Surgical Changes in mind): a single entry point / package
@@ -145,8 +137,10 @@ BLE smoke.
   `bridge_server.py`. No behaviour change to the wire protocol or safety gates.
   *Done when:* the bridge runs from one documented entry point with logging + config,
   no functional regressions vs. M0.7, and the dev/CLI tools still work.
-  — code-complete 2026-09-10 (BLE smoke pending — bundled with the M0.7 hardware
-  run below). Consolidated into an `ftmsbridge/` package with one entry point:
+  — done 2026-09-15: BLE smoke passed as part of the M0.7 hardware run (the
+  `python -m ftmsbridge serve` package path drove all three phases green — no BLE
+  regression vs. the pre-refactor scripts). Code-complete 2026-09-10:
+  consolidated into an `ftmsbridge/` package with one entry point:
   `python -m ftmsbridge <serve|discover|set-mode|session>` (serve = the live
   bridge). Added typed `config.BridgeConfig` (frozen; defaults = the old
   constants) threaded into client+server; `logging` for operational messages

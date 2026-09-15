@@ -48,7 +48,13 @@ import websockets
 
 # How long to wait for each expected condition. Generous, because BLE
 # re-acquisition after a real power-off runs a scan per attempt.
-CONNECT_TIMEOUT = 20.0        # server boot + BLE connect + WS greet
+CONNECT_TIMEOUT = 20.0        # WS greet once the socket is open (frame is immediate)
+# The server opens its WS socket only after device acquisition + BLE connect
+# complete. Acquisition can re-scan up to config.acquire_timeout (~45s) while a
+# hard-killed trainer waits out its ≤32s BLE supervision timeout, and the connect
+# itself takes 10-20s on real hardware — so the socket-open wait must cover both.
+# Budget = scan_timeout + this margin (kept comfortably above acquire + connect).
+BLE_CONNECT_MARGIN = 75.0     # scan_timeout + this = how long to wait for the socket
 TELEMETRY_TIMEOUT = 10.0      # a fresh telemetry frame should be quick once up
 CONTROL_TIMEOUT = 10.0        # command -> control_result
 DISCONNECT_TIMEOUT = 20.0     # power-off -> disconnect frame (watchdog ~2s + slack)
@@ -159,10 +165,11 @@ async def connect_probe(args) -> Probe:
     """Open a WS client to the bridge, retrying until the server is up.
 
     The server needs to boot, scan, and connect BLE before it accepts sockets,
-    so we retry the TCP connect for up to CONNECT_TIMEOUT.
+    so we retry the TCP connect for the whole scan window plus a BLE-connect
+    margin (a flat CONNECT_TIMEOUT is too tight — the scan alone can eat it).
     """
     url = f"ws://{args.host}:{args.port}"
-    deadline = time.monotonic() + CONNECT_TIMEOUT
+    deadline = time.monotonic() + args.scan_timeout + BLE_CONNECT_MARGIN
     while True:
         try:
             ws = await websockets.connect(url)
@@ -340,18 +347,28 @@ async def run(args) -> int:
     server = Server(args)
     results: dict[str, bool] = {}
     probe: Probe | None = None
+    phases = set(args.phase) if args.phase else {"a", "b", "c"}
     try:
-        ok_a, probe, caps = await phase_a(server, args)
-        results["A. telemetry + control"] = ok_a
-
-        if not args.skip_unplug:
-            results["B. unplugged trainer"] = await phase_b(probe, caps, args)
+        if "a" in phases:
+            ok_a, probe, caps = await phase_a(server, args)
+            results["A. telemetry + control"] = ok_a
         else:
+            # A was skipped, but B/C still need a live bridge + probe to act on,
+            # so bring the server up and grab its connect frame without asserting A.
+            print("\n(Phase A skipped — bootstrapping the bridge for the "
+                  "selected phase(s)…)")
+            probe, connect = await start_and_probe(server, args)
+            caps = connect.get("capabilities", {})
+
+        if "b" in phases and not args.skip_unplug:
+            results["B. unplugged trainer"] = await phase_b(probe, caps, args)
+        elif "b" in phases:
             print("\n(Phase B skipped via --skip-unplug)")
 
-        # phase_c closes this probe itself before its first kill.
-        results["C. kill / restart"] = await phase_c(server, probe, args)
-        probe = None
+        if "c" in phases:
+            # phase_c closes this probe itself before its first kill.
+            results["C. kill / restart"] = await phase_c(server, probe, args)
+            probe = None
     except (TimeoutError, asyncio.TimeoutError) as exc:
         print(f"\nAborted: a step timed out ({exc!r}). See failures above.")
     finally:
@@ -378,6 +395,11 @@ def parse_args() -> argparse.Namespace:
                    help="Interpreter used to launch `python -m ftmsbridge serve`.")
     p.add_argument("--skip-unplug", action="store_true",
                    help="Skip Phase B (the physical power-off/on scenario).")
+    p.add_argument("--phase", choices=["a", "b", "c"], action="append",
+                   help="Run only the given phase(s); repeatable. Default: all. "
+                        "Phases B/C bootstrap the bridge automatically when A is "
+                        "not selected — e.g. `--phase c` reruns just the kill/"
+                        "restart checks without redoing telemetry + unplug.")
     return p.parse_args()
 
 

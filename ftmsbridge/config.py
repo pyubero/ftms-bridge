@@ -23,6 +23,15 @@ class BridgeConfig:
     host: str = "127.0.0.1"          # localhost-only for safety (real hardware)
     port: int = 8765
     scan_timeout: float = 10.0
+    # Total window to keep re-scanning for the target when the first scan comes up
+    # empty. A device advertising normally is found on the first scan and returns
+    # at once (no added latency); this only extends the *recovery* path — chiefly a
+    # restart after a hard kill, where the trainer stays silent (not advertising)
+    # until its own BLE supervision timeout expires and it re-advertises. That
+    # timeout is spec-capped at 32s (BLE connSupervisionTimeout max = 0x0C80); the
+    # D100 sits near that ceiling (>30s observed), so this must clear 32s + a
+    # firmware re-advertise margin. Only "none found" retries.
+    acquire_timeout: float = 45.0
 
     # ── control / link timeouts ───────────────────────────────────────────
     control_timeout: float = 5.0     # wait for a control-point response indication
