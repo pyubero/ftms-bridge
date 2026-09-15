@@ -26,12 +26,19 @@ MODES = {"erg": ControlMode.ERG, "resistance": ControlMode.RESISTANCE,
 
 def setup_logging(verbose: bool = False) -> None:
     """Route operational messages through logging. Tool *output* (capability
-    tables, telemetry lines, dry-run byte plans) stays on stdout via print()."""
+    tables, telemetry lines, dry-run byte plans) stays on stdout via print().
+
+    The root logger stays at INFO regardless of `verbose` (so bleak/asyncio don't
+    flood the terminal). `--verbose` instead surfaces the dedicated
+    `ftmsbridge.wire` logger — the BLE + WebSocket messages sent/received, emitted
+    at DEBUG — which otherwise inherits INFO and stays hidden."""
     logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.INFO,
+        level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    if verbose:
+        logging.getLogger("ftmsbridge.wire").setLevel(logging.DEBUG)
 
 
 def add_device_args(parser) -> None:
@@ -45,7 +52,7 @@ def add_device_args(parser) -> None:
 
 def add_verbose_arg(parser) -> None:
     parser.add_argument("-v", "--verbose", action="store_true",
-                        help="Enable debug-level logging.")
+                        help="Log BLE + WebSocket messages sent/received.")
 
 
 def config_from_args(args) -> BridgeConfig:

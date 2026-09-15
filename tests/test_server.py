@@ -9,17 +9,20 @@ import json
 import pytest
 
 from ftmsbridge import server as S
+from ftmsbridge.client import SettingRange
 from support import FakeFtmsClient
 
 
 def test_capabilities_dict_from_reported_values():
-    caps = S.capabilities_dict(FakeFtmsClient())
+    caps = S.capabilities_dict(
+        FakeFtmsClient(inclination_range=SettingRange(-5, 15, 0.5)))
     assert caps == {
         "supports_target_power": True,
         "supports_target_resistance": True,
         "supports_target_gradient": True,
         "power_range": [50, 600, 1],
         "resistance_range": [0, 10, 1],
+        "gradient_range": [-5, 15, 0.5],
     }
 
 
@@ -28,6 +31,13 @@ def test_capabilities_dict_null_range_when_unsupported():
     assert caps["supports_target_power"] is False
     assert caps["power_range"] is None
     assert caps["resistance_range"] is None
+
+
+def test_capabilities_dict_gradient_range_null_when_unreported():
+    # SIM supported but the device didn't report an inclination range.
+    caps = S.capabilities_dict(FakeFtmsClient())
+    assert caps["supports_target_gradient"] is True
+    assert caps["gradient_range"] is None
 
 
 def test_telemetry_frame_normalizes_missing_to_null():

@@ -27,12 +27,15 @@ class FakeFtmsClient:
 
     def __init__(self, *, erg=True, resistance=True, sim=True,
                  power_range=SettingRange(50, 600, 1),
-                 resistance_range=SettingRange(0, 10, 1)) -> None:
+                 resistance_range=SettingRange(0, 10, 1),
+                 inclination_range=None) -> None:
         self.supports_erg = erg
         self.supports_resistance = resistance
         self.supports_sim = sim
         self.power_range = power_range if erg else None
         self.resistance_range = resistance_range if resistance else None
+        # Optional even when SIM is supported (often absent on real trainers).
+        self.inclination_range = inclination_range if sim else None
         self.is_connected = True
         self._on_event = None
         self._telemetry_cb = None

@@ -17,6 +17,8 @@
 - SAFETY (do not weaken): the trainer is single-channel, so always release it. Every connected lifecycle must `safe_disconnect` (in `discovery.py`) in a `finally` (bounded by `config.disconnect_timeout`); SIGINT/SIGTERM → task cancellation so cleanup still runs (`cli.guard`). Multiple FTMS devices: `--address`/`--name` always win and never prompt; else prompt on a TTY, and only when headless auto-pick strongest RSSI (logged loudly), reused for every in-run reconnect.
 - SAFETY (do not weaken): control writes gate on discovered capability + range BEFORE any bytes are sent (out-of-range/unsupported → 0 bytes written); Request Control precedes setpoints; every write waits for the response indication (no fire-and-forget). `set-mode` defaults to DRY RUN — writes only with `--execute`. WS server control is opt-in (`--allow-control`, else telemetry-only) and binds 127.0.0.1 only.
 - Regression check after a refactor: `set-mode erg 150` dry run must print `059600` (Request-Control `00`); missing telemetry fields go out as `null`, never omitted.
+- `--verbose` shows wire traffic via the `ftmsbridge.wire` logger (BLE control-point + telemetry + WS frames at DEBUG); root stays INFO so bleak/asyncio stay quiet. `connect`-frame capabilities include `gradient_range` (inclination range `0x2AD5`, often `null`).
+- Run tests via `conda run -n ftms-bridge python -m pytest` (base conda python is 3.14 without deps → collection errors).
 
 ## Architecture Decisions
 *(Log of important architecture/approach discussions with the programmer. One line per decision: what was decided and why, not the full discussion.)*
@@ -34,6 +36,7 @@ Format: `YYYY-MM-DD — decision — reason`
 - 2026-09-15 — M0.10 distribution = portable single-file PyInstaller binaries (Linux + Windows), no Python/conda on target, built by a manual GitHub Actions release — mirrors the sister `click-bluetooth-bridge` project's proven strategy (programmer's steer). No autostart/service recipe (programmer's call); conda-from-source stays the dev path.
 - 2026-09-10 — WS server: control is opt-in (`--allow-control`, telemetry-only default), bound to 127.0.0.1 only, and missing telemetry fields are sent as `null` not omitted — real hardware must not be network-reachable or driven by default, and a stable key set keeps the Godot consumer simple. Programmer's call on both open questions.
 - 2026-09-15 — archived Phase-0 detail to [`docs/phase-0-specs.md`](docs/phase-0-specs.md) and slimmed SPECS/MILESTONES/CLAUDE — Phase 0 done; keep the working docs lean as focus moves to the Godot phases (the archive holds the full decision log + gotchas).
+- 2026-09-15 — `--verbose` surfaces a dedicated `ftmsbridge.wire` logger (BLE + WebSocket messages sent/received at DEBUG), not root DEBUG — programmer wanted the actual traffic without bleak/asyncio noise.
 
 ## Self-Update Rule
 Before finishing your turn:

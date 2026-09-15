@@ -35,11 +35,13 @@ with Godot over a localhost WebSocket using Godot 4's built-in `WebSocketPeer`
 (no addon required), endpoint `ws://127.0.0.1:8765`.
 
 ```
-┌─────────────────────────────┐        WebSocket (localhost)       ┌──────────────────────────┐
-│         Godot (GDScript)     │ <---------------------------------> │   Python bridge process   │
-│  FTMSDevice / CyclingInput /  │        JSON messages                │  bleak + in-house FTMS    │
-│  BikeController                │                                     │  scan/connect/parse/write │
-└─────────────────────────────┘                                     └──────────────────────────┘
+┌──────────────────────────────┐        WebSocket (localhost)       ┌───────────────────────────┐
+│      Godot (GDScript)        │ <--------------------------------->│   Python bridge process   │
+│  FTMSDevice                  │                                    │                           │
+│  CyclingInput                │                                    │  bleak + in-house FTMS    │
+│  JSON messages               │                                    │  scan/connect/parse/write │
+│  BikeController              │                                    │                           │
+└──────────────────────────────┘                                    └───────────────────────────┘
 ```
 
 **Why not embed Python in Godot for the prototype (SPECS §3.1):**
@@ -55,11 +57,13 @@ with Godot over a localhost WebSocket using Godot 4's built-in `WebSocketPeer`
 
 **Bridge responsibilities:**
 - Scan/connect to the FTMS device over BLE (`bleak`).
-- Parse Indoor Bike Data + Fitness Machine Feature / Supported Range characteristics
+  — If several devices are found, the user should choose one. 
+- Parse Supported characteristics + Fitness Machine Feature (FTMS) + Indoor Bike Data (telemetry)
   — **in-house** (see §4 for why not `pyftms`).
 - Translate FTMS control-point operations to/from the mode-based API.
+  — These allow to set any of ERG / RES / SIM modes. 
 - Own reconnection logic (fixed-cadence, see §6), re-exposed to Godot via
-  `disconnect` / `reconnecting` / `reconnected`.
+  `disconnect` / `reconnecting` / `reconnected` JSON messages.
 - Serve the local WebSocket endpoint emitting telemetry frames and accepting
   control commands as JSON.
 
@@ -69,21 +73,46 @@ with Godot over a localhost WebSocket using Godot 4's built-in `WebSocketPeer`
 
 ```json
 // bridge → Godot
-{"type": "telemetry", "power": 210, "cadence": 88, "timestamp": 1234.56}
-{"type": "connect", "capabilities": {"target_power": true, "target_gradient": true, "...": "..."}}
+{"type": "telemetry", "power": 210, "cadence": null, "speed": 31.2, "heart_rate": null, "timestamp": 1234.56}
+{
+  "type": "connect", 
+  "capabilities": {
+    "supports_target_power": true, 
+    "supports_target_resistance": true, 
+    "supports_target_gradient": true, 
+    "power_range": [50, 600, 1], 
+    "resistance_range": [0, 10, 1], 
+    "gradient_range": null
+  }
+}
 {"type": "disconnect", "reason": "..."}
 {"type": "reconnecting", "attempt": 2}
-{"type": "reconnected"}
-{"type": "mode_restored", "mode": "erg"}
-{"type": "control_result", "mode": "erg", "accepted": true, "result_code": 1}
+{"type": "reconnected", "attempt": 2}
+{"type": "reconnect_error", "attempt": 2, "error": "..."}
+{"type": "mode_restored", "mode": "erg", "accepted": true}
+{"type": "control_result", "mode": "erg", "accepted": true, "reason": "accepted", "result_code": 1}
+{"type": "error", "reason": "..."}
 
 // Godot → bridge
 {"cmd": "set_mode_erg", "watts": 220}
-{"cmd": "set_mode_sim", "grade": 3.5}
+{"cmd": "set_mode_resistance", "level": 5}
+{"cmd": "set_mode_sim", "grade": 3.5, "wind": 0.0, "crr": 0.0, "cw": 0.0}
 ```
 
 Missing telemetry fields are sent as **`null`** (the key is never omitted), so
 consumers always see a stable key set (`power`/`cadence`/`speed`/`heart_rate`).
+
+- **`connect`** is sent to each client on WebSocket join — capabilities are
+  delivered once, at join; a later drop/recovery emits `reconnecting` →
+  `reconnected` (or `reconnect_error` per failed attempt), not a fresh `connect`.
+- **`control_result.result_code`** is the FTMS control-point result code
+  (1 = success, 2 = not-supported, 3 = invalid-param, 4 = failed,
+  5 = not-permitted), or `null` when the command was refused before any bytes
+  reached the wire; `reason` is a human-readable explanation. **`error`** is
+  returned for a malformed/unknown command.
+- **`set_mode_sim`** `wind`/`crr`/`cw` are optional (default `0.0`). Control
+  commands are only accepted when the server runs with `--allow-control`;
+  otherwise every command comes back as `control_result` with `accepted: false`.
 
 ---
 

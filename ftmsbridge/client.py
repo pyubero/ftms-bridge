@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from enum import Enum
 from typing import Callable, NamedTuple
@@ -43,6 +44,10 @@ INCLINATION_RANGE_UUID = "00002ad5-0000-1000-8000-00805f9b34fb"
 RESISTANCE_RANGE_UUID = "00002ad6-0000-1000-8000-00805f9b34fb"
 POWER_RANGE_UUID = "00002ad8-0000-1000-8000-00805f9b34fb"
 CONTROL_POINT_UUID = "00002ad9-0000-1000-8000-00805f9b34fb"
+
+# Wire traffic (BLE control-point + telemetry bytes) — surfaced by `--verbose`
+# via the dedicated `ftmsbridge.wire` logger (see cli.setup_logging).
+wire = logging.getLogger("ftmsbridge.wire")
 
 # Target Setting Features flag bits (Feature characteristic, second uint32).
 _SETTING_RESISTANCE = 1 << 2
@@ -144,6 +149,7 @@ class FtmsClient:
         self.supports_sim = False
         self.power_range: SettingRange | None = None
         self.resistance_range: SettingRange | None = None
+        self.inclination_range: SettingRange | None = None
 
     # ── connection ────────────────────────────────────────────────────────
     @property
@@ -288,6 +294,12 @@ class FtmsClient:
             self.power_range = await self._read_range(POWER_RANGE_UUID, 1.0)
         if self.supports_resistance:
             self.resistance_range = await self._read_range(RESISTANCE_RANGE_UUID, 0.1)
+        if self.supports_sim:
+            # The Supported Inclination Range (0x2AD5) is optional even when SIM
+            # is supported (the D100 omits it), so read it defensively — stays
+            # None and is reported as null when the device doesn't expose it.
+            with contextlib.suppress(Exception):
+                self.inclination_range = await self._read_range(INCLINATION_RANGE_UUID, 0.1)
 
     async def _read_range(self, uuid: str, resolution: float) -> SettingRange:
         assert self._client is not None
@@ -315,7 +327,9 @@ class FtmsClient:
             self._last_sample_time = time.monotonic()
             with contextlib.suppress(Exception):
                 assert self._telemetry_cb is not None
-                self._telemetry_cb(parse_indoor_bike_data(bytes(data)))
+                sample = parse_indoor_bike_data(bytes(data))
+                wire.debug("BLE ← telemetry %s → %r", bytes(data).hex(), sample)
+                self._telemetry_cb(sample)
 
         await self._client.start_notify(INDOOR_BIKE_DATA_UUID, _cb)
 
@@ -346,6 +360,8 @@ class FtmsClient:
             request_op, result = ctl.parse_control_response(bytes(data))
         except ValueError:
             return
+        wire.debug("BLE ← control-point %s (op=%#04x result=%r)",
+                   bytes(data).hex(), request_op, result)
         fut = self._pending.get(request_op)
         if fut is not None and not fut.done():
             fut.set_result(result)
@@ -357,6 +373,7 @@ class FtmsClient:
         fut: asyncio.Future = loop.create_future()
         self._pending[expect_op] = fut
         try:
+            wire.debug("BLE → control-point %s", command.hex())
             await self._client.write_gatt_char(CONTROL_POINT_UUID, command, response=True)
             return await asyncio.wait_for(fut, self._cfg.control_timeout)
         finally:

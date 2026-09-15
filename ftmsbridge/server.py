@@ -47,6 +47,9 @@ from .config import DEFAULT_CONFIG, BridgeConfig
 from .discovery import safe_disconnect, select_single_device
 
 log = logging.getLogger(__name__)
+# Wire traffic (WebSocket frames sent/received) — surfaced by `--verbose` via the
+# dedicated `ftmsbridge.wire` logger (see cli.setup_logging).
+wire = logging.getLogger("ftmsbridge.wire")
 
 # Command name → the mode label reported back in control_result frames.
 _COMMAND_MODES = {
@@ -71,6 +74,7 @@ def capabilities_dict(client: FtmsClient) -> dict:
         "supports_target_gradient": client.supports_sim,
         "power_range": rng(client.power_range),
         "resistance_range": rng(client.resistance_range),
+        "gradient_range": rng(client.inclination_range),
     }
 
 
@@ -134,6 +138,7 @@ class Broadcaster:
         while True:
             frame = await self._queue.get()
             text = json.dumps(frame)
+            wire.debug("WS → %s", text)
             for ws in list(self.clients):
                 try:
                     await ws.send(text)
@@ -217,11 +222,16 @@ async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
             # Greet a (re)joining client with current capabilities so late
             # joiners don't have to wait for the next connect event.
             if client.is_connected:
-                await ws.send(json.dumps(connect_frame(client)))
+                greeting = json.dumps(connect_frame(client))
+                wire.debug("WS → %s", greeting)
+                await ws.send(greeting)
             async for message in ws:
+                wire.debug("WS ← %s", message)
                 reply = await handle_command(
                     client, message, allow_control=allow_control, lock=lock)
-                await ws.send(json.dumps(reply))
+                reply_text = json.dumps(reply)
+                wire.debug("WS → %s", reply_text)
+                await ws.send(reply_text)
         except websockets.ConnectionClosed:
             pass
         finally:

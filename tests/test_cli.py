@@ -2,6 +2,7 @@
 the signal guard's exit-code mapping, and mode dispatch)."""
 import argparse
 import asyncio
+import logging
 
 import pytest
 
@@ -63,6 +64,28 @@ async def test_guard_maps_value_error_to_2():
     async def bad():
         raise ValueError("bad watts")
     assert await cli.guard(bad()) == 2
+
+
+def test_setup_logging_verbose_enables_wire_logger():
+    # --verbose surfaces the dedicated wire logger at DEBUG (BLE + WS traffic)…
+    wire = logging.getLogger("ftmsbridge.wire")
+    wire.setLevel(logging.NOTSET)
+    try:
+        cli.setup_logging(verbose=True)
+        assert wire.level == logging.DEBUG
+    finally:
+        wire.setLevel(logging.NOTSET)
+
+
+def test_setup_logging_quiet_leaves_wire_logger_unset():
+    # …and without --verbose the wire logger inherits INFO, so DEBUG stays hidden.
+    wire = logging.getLogger("ftmsbridge.wire")
+    wire.setLevel(logging.NOTSET)
+    try:
+        cli.setup_logging(verbose=False)
+        assert wire.level == logging.NOTSET
+    finally:
+        wire.setLevel(logging.NOTSET)
 
 
 async def test_apply_mode_dispatches_to_client():
