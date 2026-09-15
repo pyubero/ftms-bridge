@@ -1,0 +1,23 @@
+; Engine configuration file.
+; Godot 4.7 project — Phase 1 FTMS prototype (see ../SPECS.md, ../MILESTONES.md).
+; The main scene is referenced by path (not uid) so the project opens cleanly
+; even before Godot regenerates its .godot/ cache.
+
+config_version=5
+
+[application]
+
+config/name="ftms-sim"
+config/description="Phase 1 prototype: FTMSDevice (WebSocket client of the Python bridge) + CyclingInput + stub BikeController."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7")
+config/icon="res://icon.svg"
+
+[display]
+
+window/size/viewport_width=960
+window/size/viewport_height=540
+
+[rendering]
+
+renderer/rendering_method="mobile"

@@ -1,0 +1,82 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/ftms_device.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/bike_controller.gd" id="3"]
+[ext_resource type="Script" path="res://scripts/debug_keyboard_input.gd" id="4"]
+[ext_resource type="Script" path="res://scripts/input_router.gd" id="5"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="FTMSDevice" type="Node" parent="."]
+script = ExtResource("2")
+
+[node name="DebugKeyboardInput" type="Node" parent="."]
+script = ExtResource("4")
+
+[node name="InputRouter" type="Node" parent="."]
+script = ExtResource("5")
+ftms_path = NodePath("../FTMSDevice")
+keyboard_path = NodePath("../DebugKeyboardInput")
+
+[node name="Cyclist" type="Polygon2D" parent="."]
+position = Vector2(60, 420)
+color = Color(0.37, 0.7, 0.37, 1)
+polygon = PackedVector2Array(0, 0, 40, 0, 40, 60, 0, 60)
+
+[node name="BikeController" type="Node2D" parent="."]
+script = ExtResource("3")
+provider_path = NodePath("../InputRouter")
+target_path = NodePath("../Cyclist")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Margin" type="MarginContainer" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 12
+
+[node name="VBox" type="VBoxContainer" parent="HUD/Margin"]
+layout_mode = 2
+size_flags_vertical = 0
+
+[node name="ConnLabel" type="Label" parent="HUD/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "trainer: —"
+
+[node name="TelemetryLabel" type="Label" parent="HUD/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "power — cadence — speed —"
+
+[node name="CapsLabel" type="Label" parent="HUD/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "capabilities: —"
+
+[node name="ModeLabel" type="Label" parent="HUD/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "mode: —"
+
+[node name="SourceLabel" type="Label" parent="HUD/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "input source: —"
+
+[node name="HelpLabel" type="Label" parent="HUD/Margin/VBox"]
+layout_mode = 2
+text = "Source:  1=FTMS  2=keyboard   Keyboard:  ↑↓=power ←→=cadence   Control:  E=ERG R=RESISTANCE S=SIM X=out-of-range"
+
+[node name="LogLabel" type="Label" parent="HUD/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = ""
