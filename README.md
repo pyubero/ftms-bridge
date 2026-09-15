@@ -2,12 +2,17 @@
 
 A localhost **bridge** between a real FTMS smart trainer and Godot.
 
-This folder is **Phase 0** of the prototype (roadmap in [**Status &
-roadmap**](#status--roadmap) below, per-phase design in [`docs/`](./docs)): a
-standalone Python process that connects to the trainer over Bluetooth (BLE / FTMS)
-and re-publishes its telemetry — and accepts its control commands — as JSON over a
-local WebSocket. The Godot side lives in [`godot/`](./godot) (Phases 1–2); this
-folder is only the Python side and the wire contract it speaks.
+This repo is a prototype in two parts (roadmap in [**Status &
+roadmap**](#status--roadmap) below, per-phase design in [`docs/`](./docs)):
+
+- **The Python bridge** (`ftmsbridge/`, Phase 0) — a standalone process that
+  connects to the trainer over Bluetooth (BLE / FTMS) and re-publishes its
+  telemetry, and accepts its control commands, as JSON over a local WebSocket.
+- **The Godot client** ([`godot/`](./godot), Phases 1–2) — a GDScript prototype
+  that consumes that WebSocket and drives an on-screen cyclist; it has its own
+  runbook, [`godot/README.md`](./godot/README.md).
+
+The rest of this README covers the **bridge** and the wire contract it speaks.
 
 ## Quick start
 
@@ -71,7 +76,7 @@ logging. Full flags: `ftms-bridge <cmd> --help`.
 ## Build the portable binary yourself
 
 The published binaries are produced by [PyInstaller](https://pyinstaller.org)
-from `ftms-bridge.spec`. To build locally (from an activated env, in this folder):
+from `ftms-bridge.spec`. To build locally (from an activated env, at the repo root):
 
 ```bash
 pip install pyinstaller
@@ -123,7 +128,7 @@ while iterating, and — importantly — the JSON-over-WebSocket contract *is*
 already the normalized-input boundary the design needs, so this is not
 throwaway work.
 
-## Goals (this folder, for now)
+## What the bridge does
 
 - Scan for and connect to the FTMS trainer over BLE with `bleak`, then speak
   FTMS directly (the parsing is in-house — see **Libraries** below).
@@ -132,8 +137,8 @@ throwaway work.
   discovery).
 - Translate FTMS control-point operations to/from the explicit **mode model**
   (`ERG` / `RESISTANCE` / `SIM`) — the mode model in [`docs/phase-1-specs.md`](./docs/phase-1-specs.md) §3.
-- Own reconnection (automatic, fixed-cadence retries) so the future Godot client
-  never has to drive the retry loop.
+- Own reconnection (automatic, fixed-cadence retries) so the Godot client never
+  has to drive the retry loop.
 - Serve a WebSocket endpoint (e.g. `ws://127.0.0.1:8765`) that emits telemetry
   frames and accepts control commands as JSON.
 - Be fully exercisable **without Godot** — connect, print telemetry, round-trip
@@ -142,8 +147,8 @@ throwaway work.
 ## Approach
 
 ```
-  Trainer  ──BLE/FTMS──▶  Python bridge (this repo)  ──WebSocket/JSON──▶  Godot (later)
-             (central)      bleak + in-house FTMS + websockets   ws://127.0.0.1:8765
+  Trainer  ──BLE/FTMS──▶  Python bridge (ftmsbridge/)  ──WebSocket/JSON──▶  Godot client (godot/)
+             (central)      bleak + in-house FTMS + websockets    ws://127.0.0.1:8765
 ```
 
 The bridge wears two hats at once:
@@ -200,17 +205,14 @@ now formats capabilities from the same GATT reads the live bridge uses).
 - **Platforms:** Windows + Linux only for the prototype.
 - **Heart rate** is read opportunistically *only* if the FTMS device reports it;
   no separate HR strap.
-- **No physics.** This folder produces raw normalized input; gearing and the
-  ride model live on the Godot side, later.
+- **No physics.** The bridge produces raw normalized input; gearing and the ride
+  model live on the Godot side (placeholder in the prototype).
 
-## Future directions (explicitly NOT explored here yet)
+## Future directions (beyond the prototype)
 
-These are deferred — do not build them in this folder:
+Deferred — not part of the current prototype (the Godot client itself, Phases
+1–2, is **built**; see **Status & roadmap** below):
 
-- **The Godot / GDScript side** — `FTMSDevice`, `CyclingInput`,
-  `BikeController`, `DebugKeyboardInput` (Phases 1–2, now in [`godot/`](./godot);
-  see [`docs/phase-1-specs.md`](./docs/phase-1-specs.md) and
-  [`docs/phase-2-specs.md`](./docs/phase-2-specs.md)).
 - **Native GDExtension** speaking BLE GATT directly (Rust + `gdext`, possibly
   atop the `btleplug`-based GDBLE extension) — the eventual replacement for
   this whole bridge, tracked as a separate spec. This is the substance of
@@ -237,7 +239,7 @@ These are deferred — do not build them in this folder:
 Per-phase detail — including the milestone tables and their *done when*
 criteria — lives in [`docs/`](./docs); this is the at-a-glance picture.
 
-- **Phase 0 — Python bridge (this folder).** Done; the live bridge, control,
+- **Phase 0 — Python bridge (`ftmsbridge/`).** Done; the live bridge, control,
   reconnection, tests, and packaging are complete. The one open item is M0.10
   *acceptance* (CI release build + a telemetry/control round-trip from the
   portable binary). Detail + milestone log:
@@ -255,10 +257,5 @@ criteria — lives in [`docs/`](./docs); this is the at-a-glance picture.
 **The one remaining gate for Phases 1 & 2** is executing the guided manual
 runbook ([`godot/README.md`](./godot/README.md)) on a Bluetooth-capable host
 with Godot 4.7 and the trainer — this dev box has neither, so every *done when*
-flips to ✅ only after that run.
-
-> **Device-agnostic invariant (every phase).** The bridge must work with any
-> FTMS-compliant trainer: capabilities, ranges, and available fields are
-> discovered at runtime from the device's own FTMS characteristics — never
-> hardcoded from the D100 (our development device only). See **Device-agnostic
-> by design** above.
+flips to ✅ only after that run. (The **device-agnostic invariant** — see
+**Device-agnostic by design** above — applies to every phase.)
