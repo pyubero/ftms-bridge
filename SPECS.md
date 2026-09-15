@@ -78,10 +78,10 @@ surfaces as a signal (`on_control_rejected`), not a runtime crash.
 **Reconnection behavior:** on unexpected disconnect, `FTMSDevice` emits
 `on_disconnect` immediately and begins automatic background reconnection
 without requiring the game to drive the retry loop. The Phase-0 bridge uses a
-**fixed-cadence** schedule — 30 attempts at 2 s, then every 10 s indefinitely —
-deliberately *not* exponential-backoff-with-a-cap, so a brief mid-ride drop
-recovers fast and a long session never gives up (see §6). The game is free to
-react to `on_disconnect`/`on_reconnecting` for UI purposes (e.g. "trainer
+**fixed-cadence** schedule (not exponential-backoff-with-a-cap) so brief drops
+recover fast and long sessions never give up — schedule and rationale in
+[`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §7. The game is free to react
+to `on_disconnect`/`on_reconnecting` for UI purposes (e.g. "trainer
 disconnected" overlay) but doesn't have to.
 
 ### 2.2 `CyclingInput` (Resource / lightweight class)
@@ -187,42 +187,32 @@ Godot 4's built-in `WebSocketPeer` (no addon required).
 - Serve a local WebSocket endpoint (e.g. `ws://127.0.0.1:8765`) emitting
   telemetry frames and accepting control commands as JSON
 
-**Wire format (implemented):**
-```json
-// bridge → Godot
-{"type": "telemetry", "power": 210, "cadence": 88, "timestamp": 1234.56}
-{"type": "connect", "capabilities": {"target_power": true, "target_gradient": true, ...}}
-{"type": "disconnect", "reason": "..."}
-{"type": "reconnecting", "attempt": 2}
-{"type": "reconnected"}
-{"type": "mode_restored", "mode": "erg"}
-{"type": "control_result", "mode": "erg", "accepted": true, "result_code": 1}
-
-// Godot → bridge
-{"cmd": "set_mode_erg", "watts": 220}
-{"cmd": "set_mode_sim", "grade": 3.5}
-```
+**Wire format (implemented):** bridge → Godot frames — `telemetry` (power /
+cadence / speed / heart_rate, missing fields as `null`), `connect` (+capabilities),
+`disconnect`, `reconnecting`, `reconnected`, `mode_restored`, `control_result`;
+Godot → bridge commands — `set_mode_erg` / `set_mode_resistance` / `set_mode_sim`.
+Exact JSON shapes for every frame are in
+[`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §3.
 
 ### 3.2 Libraries
 
-- **BLE:** `bleak` (cross-platform, actively maintained)
-- **FTMS protocol parsing:** **in-house.** `pyftms` was the initial choice, but
-  its 0.2.20 Indoor Bike Data parser asserts on the non-standard proprietary
-  trailing bytes some trainers append (our dev D100 does), which would crash the
-  telemetry path. The bridge instead reads the Feature/Range characteristics over
-  GATT directly, parses Indoor Bike Data with its own tolerant parser, and
-  hand-rolls the control point (byte-verified against `pyftms`). `pyftms` is
-  retained only for the `discover` diagnostic's capability formatting.
+- **BLE:** `bleak` (cross-platform, actively maintained) + `bleak-retry-connector`
+- **FTMS protocol parsing:** **in-house** — `pyftms`'s IBD parser asserts on the
+  proprietary trailing bytes some trainers append (our dev D100 does), so the bridge
+  reads Feature/Range over GATT directly, parses Indoor Bike Data with its own
+  tolerant parser, and hand-rolls the control point (byte-verified against `pyftms`,
+  which is kept only for the `discover` diagnostic). Full rationale:
+  [`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §4–§5.
 - **Bridge transport:** Python `websockets` package
 - **Godot side:** built-in `WebSocketPeer`, no third-party addon
 
 ## 4. Build Approach
 
-### Phase 0 — Bridge in isolation
-Build and test the Python bridge standalone (no Godot): connect to the
-real trainer, print parsed telemetry, exercise `set_mode_*` equivalents
-against real hardware, confirm capability discovery and reconnect
-behavior. De-risk the trainer/FTMS side before touching Godot at all.
+### Phase 0 — Bridge in isolation ✅ complete
+Build and test the Python bridge standalone (no Godot) to de-risk the trainer/FTMS
+side before touching Godot. **Done** (M0.1–M0.9; M0.10 packaging code-complete,
+acceptance pending) — full implementation detail, findings, and the milestone log
+are archived in [`docs/phase-0-specs.md`](./docs/phase-0-specs.md).
 
 ### Phase 1 — FTMSDevice + CyclingInput + stub BikeController
 Implement `FTMSDevice` as a GDScript `WebSocketPeer` client against the
@@ -259,10 +249,10 @@ native path (Rust + `gdext`, possibly building on the existing
 - Exact smoothing/interpolation algorithm for `BikeController` (EMA vs.
   extrapolation) — needs a short hands-on experimentation pass with real
   device notification jitter before settling.
-- ~~Reconnection backoff schedule (attempt count, delay curve)~~ — **resolved
-  in Phase 0:** fixed cadence, 30 attempts at 2 s then every 10 s indefinitely
-  (not exponential/capped), so brief mid-ride drops recover fast and a session
-  never gives up. Revisit only if real-world behavior warrants.
+- ~~Reconnection backoff schedule (attempt count, delay curve)~~ — **resolved in
+  Phase 0:** fixed cadence, not exponential/capped (see
+  [`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §7). Revisit only if real-world
+  behavior warrants.
 - Whether `heart_rate` belongs on `FTMSDevice` at all, or should be a
   separate `HRDevice` node once a real HR strap is in the loop — currently
   left as an FTMS-reported-only field to avoid scope creep.
