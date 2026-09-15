@@ -124,14 +124,15 @@ throwaway work.
 
 ## Goals (this folder, for now)
 
-- Scan for and connect to the FTMS trainer using `bleak` + `pyftms`.
+- Scan for and connect to the FTMS trainer over BLE with `bleak`, then speak
+  FTMS directly (the parsing is in-house — see **Libraries** below).
 - Parse **Indoor Bike Data** (power, cadence, speed, HR if reported) and the
   **Fitness Machine Feature / Supported Range** characteristics (capability
   discovery).
 - Translate FTMS control-point operations to/from the explicit **mode model**
   (`ERG` / `RESISTANCE` / `SIM`) from `SPECS.md §2.1`.
-- Own reconnection (exponential backoff) so the future Godot client never has
-  to drive the retry loop.
+- Own reconnection (automatic, fixed-cadence retries) so the future Godot client
+  never has to drive the retry loop.
 - Serve a WebSocket endpoint (e.g. `ws://127.0.0.1:8765`) that emits telemetry
   frames and accepts control commands as JSON.
 - Be fully exercisable **without Godot** — connect, print telemetry, round-trip
@@ -141,7 +142,7 @@ throwaway work.
 
 ```
   Trainer  ──BLE/FTMS──▶  Python bridge (this repo)  ──WebSocket/JSON──▶  Godot (later)
-             (central)      bleak + pyftms + websockets      ws://127.0.0.1:8765
+             (central)      bleak + in-house FTMS + websockets   ws://127.0.0.1:8765
 ```
 
 The bridge wears two hats at once:
@@ -151,7 +152,7 @@ The bridge wears two hats at once:
 
 That dual role is why "server" alone is ambiguous — hence "bridge."
 
-**Wire format** (draft, per `SPECS.md §3.1`; finalized as the bridge is built):
+**Wire format** (the implemented contract, per `SPECS.md §3.1`):
 
 ```jsonc
 // bridge → Godot
@@ -159,7 +160,9 @@ That dual role is why "server" alone is ambiguous — hence "bridge."
 {"type": "connect", "capabilities": {"target_power": true, "target_gradient": true}}
 {"type": "disconnect", "reason": "..."}
 {"type": "reconnecting", "attempt": 2}
-{"type": "control_result", "mode": "erg", "accepted": true}
+{"type": "reconnected"}
+{"type": "mode_restored", "mode": "erg"}
+{"type": "control_result", "mode": "erg", "accepted": true, "result_code": 1}
 
 // Godot → bridge
 {"cmd": "set_mode_erg", "watts": 220}
@@ -174,8 +177,13 @@ whatever the connected device actually supports. The *Van Rysel D100 (Zwift
 Edition)* is only the device we happen to develop against; its specific quirks must
 never be baked in as assumptions.
 
-**Libraries:** `bleak` (cross-platform BLE), `pyftms` (FTMS protocol parsing —
-Indoor Bike, control point, feature/range), `websockets` (transport).
+**Libraries:** `bleak` (cross-platform BLE) and `websockets` (transport). FTMS
+parsing is **in-house**: the bridge reads the Feature/Range characteristics over
+GATT directly, parses Indoor Bike Data with its own parser, and hand-rolls the
+control point — because `pyftms` 0.2.20's Indoor Bike Data parser asserts on the
+non-standard trailing bytes some trainers send (e.g. our dev D100). `pyftms` is
+kept only for the `discover` diagnostic, which uses it to format the device's
+reported capabilities.
 
 ## Limitations
 

@@ -8,9 +8,9 @@ so this doubles as the M0.3 "stream samples to the console" demonstration.
 
 Run it with the trainer connected and *pedalling* so it emits live samples:
 
-    python record_ibd.py                 # 20s, auto-picks the sole FTMS device
-    python record_ibd.py --duration 30 --name D100
-    python record_ibd.py --address 94:05:BB:04:49:68 --out session.jsonl
+    python helpers/record_ibd.py                 # 20s, auto-picks the sole FTMS device
+    python helpers/record_ibd.py --duration 30 --name D100
+    python helpers/record_ibd.py --address 94:05:BB:04:49:68 --out session.jsonl
 
 Safety (same as the bridge): strictly READ-ONLY — no control-point writes, so it
 cannot change the trainer's state. The device is released on every exit path
@@ -21,8 +21,15 @@ import argparse
 import asyncio
 import contextlib
 import json
+import pathlib
 import signal
+import sys
 import time
+
+# This dev tool lives in helpers/ but imports the ftmsbridge package. Put the repo
+# root (this file's parent's parent) on sys.path so `python helpers/record_ibd.py`
+# works from anywhere, not only when the package is already importable.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from bleak_retry_connector import (
     BleakClientWithServiceCache,

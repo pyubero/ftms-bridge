@@ -7,9 +7,9 @@ plain WebSocket client, and asserts the frame sequence for each scenario. The
 only steps it can't automate — physically powering the real trainer off and on —
 it prompts you for.
 
-    python accept_m07.py                       # full run against the trainer
-    python accept_m07.py --address AA:BB:..     # pin the device (recommended)
-    python accept_m07.py --name D100
+    python helpers/accept_m07.py                       # full run against the trainer
+    python helpers/accept_m07.py --address AA:BB:..     # pin the device (recommended)
+    python helpers/accept_m07.py --name D100
 
 What it proves (each phase prints PASS/FAIL; the process exit code is 0 only if
 every phase passed):
@@ -40,11 +40,17 @@ import argparse
 import asyncio
 import contextlib
 import json
+import pathlib
 import signal
 import sys
 import time
 
 import websockets
+
+# This tool lives in helpers/ but launches `python -m ftmsbridge serve`; run that
+# subprocess with the repo root as its working directory so the package resolves
+# regardless of where this script is invoked from.
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 # How long to wait for each expected condition. Generous, because BLE
 # re-acquisition after a real power-off runs a scan per attempt.
@@ -137,7 +143,7 @@ class Server:
         return cmd
 
     async def start(self) -> None:
-        self.proc = await asyncio.create_subprocess_exec(*self._cmd())
+        self.proc = await asyncio.create_subprocess_exec(*self._cmd(), cwd=REPO_ROOT)
 
     async def signal_and_wait(self, sig: int) -> int:
         """Send `sig` and wait for exit; returns the exit code (or raises on

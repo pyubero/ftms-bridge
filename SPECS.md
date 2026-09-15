@@ -1,8 +1,5 @@
 # Cycling Simulator — FTMS Interface Prototype
 
-D100's address: 94:05:BB:04:49:68
-
-
 ## 1. Motivation
 
 Build a Godot-based cycling simulator controlled by a real FTMS-compatible
@@ -80,10 +77,12 @@ surfaces as a signal (`on_control_rejected`), not a runtime crash.
 
 **Reconnection behavior:** on unexpected disconnect, `FTMSDevice` emits
 `on_disconnect` immediately and begins automatic background reconnection
-(exponential backoff, capped attempts — exact schedule TBD during
-implementation) without requiring the game to drive the retry loop. The
-game is free to react to `on_disconnect`/`on_reconnecting` for UI purposes
-(e.g. "trainer disconnected" overlay) but doesn't have to.
+without requiring the game to drive the retry loop. The Phase-0 bridge uses a
+**fixed-cadence** schedule — 30 attempts at 2 s, then every 10 s indefinitely —
+deliberately *not* exponential-backoff-with-a-cap, so a brief mid-ride drop
+recovers fast and a long session never gives up (see §6). The game is free to
+react to `on_disconnect`/`on_reconnecting` for UI purposes (e.g. "trainer
+disconnected" overlay) but doesn't have to.
 
 ### 2.2 `CyclingInput` (Resource / lightweight class)
 
@@ -137,7 +136,7 @@ separate design pass once the interface layer is validated.
 ┌─────────────────────────────┐        WebSocket (localhost)       ┌──────────────────────────┐
 │         Godot (GDScript)     │ <---------------------------------> │   Python bridge process   │
 │                               │        JSON messages                │                          │
-│  FTMSDevice (Node)            │                                     │  bleak + pyftms           │
+│  FTMSDevice (Node)            │                                     │  bleak + in-house FTMS    │
 │   - telemetry properties      │                                     │  - BLE scan/connect        │
 │   - capability flags          │                                     │  - FTMS parsing            │
 │   - set_mode_erg/resistance/  │                                     │  - control point writes    │
@@ -178,24 +177,26 @@ Godot 4's built-in `WebSocketPeer` (no addon required).
   throwaway work.
 
 **Bridge responsibilities:**
-- Scan/connect to the FTMS device (`bleak` + `pyftms`)
+- Scan/connect to the FTMS device over BLE (`bleak`)
 - Parse Indoor Bike Data + Fitness Machine Feature / Supported Range
-  characteristics
+  characteristics — **in-house** (see §3.2 for why not `pyftms`)
 - Translate FTMS control-point operations to/from the mode-based API in
   §2.1
-- Own reconnection logic, re-exposed to Godot via `on_disconnect` /
-  `on_reconnecting` / `on_reconnected`
+- Own reconnection logic (fixed-cadence, see §2.1), re-exposed to Godot via
+  `on_disconnect` / `on_reconnecting` / `on_reconnected`
 - Serve a local WebSocket endpoint (e.g. `ws://127.0.0.1:8765`) emitting
   telemetry frames and accepting control commands as JSON
 
-**Wire format (draft, to be finalized during implementation):**
+**Wire format (implemented):**
 ```json
 // bridge → Godot
 {"type": "telemetry", "power": 210, "cadence": 88, "timestamp": 1234.56}
 {"type": "connect", "capabilities": {"target_power": true, "target_gradient": true, ...}}
 {"type": "disconnect", "reason": "..."}
 {"type": "reconnecting", "attempt": 2}
-{"type": "control_result", "mode": "erg", "accepted": true}
+{"type": "reconnected"}
+{"type": "mode_restored", "mode": "erg"}
+{"type": "control_result", "mode": "erg", "accepted": true, "result_code": 1}
 
 // Godot → bridge
 {"cmd": "set_mode_erg", "watts": 220}
@@ -205,10 +206,13 @@ Godot 4's built-in `WebSocketPeer` (no addon required).
 ### 3.2 Libraries
 
 - **BLE:** `bleak` (cross-platform, actively maintained)
-- **FTMS protocol parsing:** `pyftms` (dedicated FTMS client, covers
-  Indoor Bike device type, control point, and feature/range
-  characteristics — closer fit than `pycycling`'s more partial FTMS
-  support)
+- **FTMS protocol parsing:** **in-house.** `pyftms` was the initial choice, but
+  its 0.2.20 Indoor Bike Data parser asserts on the non-standard proprietary
+  trailing bytes some trainers append (our dev D100 does), which would crash the
+  telemetry path. The bridge instead reads the Feature/Range characteristics over
+  GATT directly, parses Indoor Bike Data with its own tolerant parser, and
+  hand-rolls the control point (byte-verified against `pyftms`). `pyftms` is
+  retained only for the `discover` diagnostic's capability formatting.
 - **Bridge transport:** Python `websockets` package
 - **Godot side:** built-in `WebSocketPeer`, no third-party addon
 
@@ -255,8 +259,10 @@ native path (Rust + `gdext`, possibly building on the existing
 - Exact smoothing/interpolation algorithm for `BikeController` (EMA vs.
   extrapolation) — needs a short hands-on experimentation pass with real
   device notification jitter before settling.
-- Reconnection backoff schedule (attempt count, delay curve) — implement a
-  reasonable default in Phase 0, tune against real disconnect behavior.
+- ~~Reconnection backoff schedule (attempt count, delay curve)~~ — **resolved
+  in Phase 0:** fixed cadence, 30 attempts at 2 s then every 10 s indefinitely
+  (not exponential/capped), so brief mid-ride drops recover fast and a session
+  never gives up. Revisit only if real-world behavior warrants.
 - Whether `heart_rate` belongs on `FTMSDevice` at all, or should be a
   separate `HRDevice` node once a real HR strap is in the loop — currently
   left as an FTMS-reported-only field to avoid scope creep.

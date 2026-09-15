@@ -3,10 +3,10 @@
 Connects to the bridge, prints every frame it receives, and can optionally issue
 one control command so you can confirm it reaches the trainer.
 
-    python ws_probe.py                              # just watch telemetry/events
-    python ws_probe.py --cmd set_mode_erg --watts 150
-    python ws_probe.py --cmd set_mode_sim --grade 3.0
-    python ws_probe.py --cmd set_mode_resistance --level 5
+    python helpers/ws_probe.py                              # just watch telemetry/events
+    python helpers/ws_probe.py --cmd set_mode_erg --watts 150
+    python helpers/ws_probe.py --cmd set_mode_sim --grade 3.0
+    python helpers/ws_probe.py --cmd set_mode_resistance --level 5
 
 A control command needs the bridge started with --allow-control; otherwise the
 bridge replies with a control_result rejection (which this prints). Ctrl-C to
