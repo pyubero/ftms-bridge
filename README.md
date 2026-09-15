@@ -8,6 +8,97 @@ FTMS) and re-publishes its telemetry — and accepts its control commands — as
 JSON over a local WebSocket. Godot is **not** built here yet; only the Python
 side and the wire contract it speaks.
 
+## Quick start
+
+### Portable build (no Python, no install)
+
+The easiest way to run the bridge. Grab the executable for your OS from the
+[**Releases**](../../releases) page, put it in a folder, and run it from a
+terminal — there is nothing to install and no config file to edit (everything is
+set with command-line flags).
+
+**Linux**
+```bash
+chmod +x ftms-bridge-linux-portable
+./ftms-bridge-linux-portable serve --allow-control
+```
+Needs BlueZ running plus the `bluetoothctl` tool (the `bluez` / `bluez-utils`
+package) — the bridge shells out to it to recover a stuck Bluetooth link.
+
+**Windows**
+```
+ftms-bridge-windows-portable.exe serve --allow-control
+```
+Windows may warn about an "unknown publisher" (the app is unsigned) — choose
+**More info → Run anyway**.
+
+### From source
+
+```bash
+conda env create -f environment.yml        # pins Python 3.12 + all deps
+conda activate ftms-bridge
+python -m ftmsbridge serve --allow-control
+```
+
+## Usage
+
+One entry point with four subcommands (`ftms-bridge <cmd>` for the portable
+build, `python -m ftmsbridge <cmd>` from source):
+
+| Subcommand | What it does |
+|------------|--------------|
+| `serve`    | **The live bridge.** Connects to the trainer and serves telemetry + control on `ws://127.0.0.1:8765`. |
+| `discover` | Scan, connect, print the device's reported capabilities and ranges, then exit. |
+| `set-mode` | Set one control mode once. **Dry run** (prints the byte plan) unless you pass `--execute`. |
+| `session`  | Long-lived auto-reconnecting session that streams telemetry to the console. |
+
+**Safety defaults (do not skip):**
+
+- **Control is opt-in.** `serve` is telemetry-only unless started with
+  `--allow-control`; without it, `set_mode_*` commands are refused (no bytes ever
+  reach the trainer).
+- **Localhost only.** The WebSocket server binds `127.0.0.1` — it is never exposed
+  on the network.
+- **Single-channel trainer.** Most trainers let only one app hold the connection
+  at a time, so **disconnect Zwift (or any other app) from the trainer first.**
+
+Pick a specific trainer with `--address AA:BB:CC:DD:EE:FF` or `--name <substr>`;
+otherwise the bridge selects by FTMS service and, with several present, prompts on
+a terminal (or auto-picks the strongest signal when headless). Add `-v` for debug
+logging. Full flags: `ftms-bridge <cmd> --help`.
+
+## Build the portable binary yourself
+
+The published binaries are produced by [PyInstaller](https://pyinstaller.org)
+from `ftms-bridge.spec`. To build locally (from an activated env, in this folder):
+
+```bash
+pip install pyinstaller
+pyinstaller ftms-bridge.spec --clean --noconfirm
+# -> dist/ftms-bridge  (or dist\ftms-bridge.exe on Windows)
+```
+
+CI runs the *same* spec on Linux + Windows on demand:
+`.github/workflows/release.yml` (Actions → **Build portable release** → Run
+workflow) builds both and publishes them to a GitHub Release. It must build with
+Python **3.12** — `pyftms` needs `typing.override`.
+
+## Troubleshooting
+
+- **`ServiceUnknown` / DBus error on Linux at startup.** The Bluetooth service
+  isn't running. Start it (`sudo systemctl start bluetooth`) and make sure your
+  user can use BLE.
+- **Trainer never shows up in a scan.** It's single-channel — another app (often
+  Zwift) is holding it; disconnect that first. On Linux, after a hard kill BlueZ
+  can keep a stale link so the trainer stops advertising; the bridge auto-recovers
+  by running `bluetoothctl disconnect <MAC>` and re-scanning (needs `bluetoothctl`
+  installed), taking ~20 s.
+- **`set_mode_*` refused (`control_result`, no effect).** Start `serve` with
+  `--allow-control`. Client-side capability/range gating also refuses modes the
+  device doesn't support or values out of its reported range.
+- **Port `8765` already in use.** Another `serve` is running, or pick a different
+  `--port`.
+
 ## Motivation
 
 The end goal is a Godot cycling simulator driven by a physical FTMS trainer.

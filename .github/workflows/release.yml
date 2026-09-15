@@ -1,0 +1,96 @@
+# Build the two portable executables (Linux + Windows) and publish them to a
+# GitHub Release.
+#
+# This runs ONLY when you start it by hand: Actions tab -> "Build portable release"
+# -> Run workflow. There is no push/schedule trigger, so it never runs on its own
+# or on a timer -- exactly once, when you click it.
+name: Build portable release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to create (e.g. v0.1.0)"
+        required: true
+        default: v0.1.0
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ubuntu-22.04 pins an older glibc so the Linux binary runs on more
+          # laptops (a binary built on a newer glibc won't run on older distros).
+          - os: ubuntu-22.04
+            asset: ftms-bridge-linux-portable
+          - os: windows-latest
+            asset: ftms-bridge-windows-portable.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          # 3.12, not 3.11: pyftms 0.2.20 imports typing.override (3.12+). The
+          # frozen binary imports pyftms (capability discovery + control encoding),
+          # so the build interpreter must be 3.12. Its <3.13 cap still holds.
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          # Runtime deps (pinned to match environment.yml). pyftms pulls in
+          # bleak-retry-connector==3.5.0 and (on Linux) dbus-fast transitively.
+          pip install "bleak==3.0.2" "pyftms==0.2.20" "websockets==17.1" "pyinstaller==6.11.1"
+
+      - name: Build executable
+        run: pyinstaller ftms-bridge.spec --clean --noconfirm
+
+      - name: Rename to portable asset name
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            mv dist/ftms-bridge.exe "dist/${{ matrix.asset }}"
+          else
+            mv dist/ftms-bridge "dist/${{ matrix.asset }}"
+          fi
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # required to create the Release
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.version }}
+          name: ${{ inputs.version }}
+          files: dist/*
+          body: |
+            Portable builds -- no installation, no Python needed. Download the file
+            for your OS, put it in a folder, and run it from a terminal.
+
+            - **Windows:** `ftms-bridge-windows-portable.exe`
+            - **Linux:** `ftms-bridge-linux-portable` (`chmod +x` first)
+
+            Windows may show an "unknown publisher" SmartScreen prompt for an
+            unsigned app -- choose "More info" -> "Run anyway".
+
+            The bridge talks to your trainer over Bluetooth and serves telemetry
+            on `ws://127.0.0.1:8765`. Control writes are opt-in (`--allow-control`).
+            Linux needs BlueZ + `bluetoothctl` (the `bluez` / `bluez-utils`
+            package); disconnect Zwift (or any other app) from the trainer first --
+            it is single-channel. See the README for full usage.

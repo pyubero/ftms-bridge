@@ -8,8 +8,11 @@ the full design and [`README.md`](./README.md) for scope.
 > **Current focus** to the next milestone. A milestone counts as done only when
 > its *done when* criterion is met — not when the code merely exists.
 
-**Current focus:** M0.10 — Packaging, distribution & deployment. (M0.7 acceptance
-and the bundled M0.8 BLE smoke both PASSED on hardware 2026-09-15.)
+**Current focus:** M0.10 — Packaging, distribution & deployment. Packaging is
+implemented and locally verified (PyInstaller portable binary builds + launches;
+`set-mode` dry run byte-identical); remaining to close it: a CI release build on a
+clean machine + a hardware telemetry/control round-trip from the binary. (M0.7
+acceptance and the bundled M0.8 BLE smoke both PASSED on hardware 2026-09-15.)
 
 > **Device-agnostic invariant (applies to every milestone).** The bridge must work
 > with any FTMS-compliant trainer. Discover capabilities, ranges, and available
@@ -194,6 +197,23 @@ and the bundled M0.8 BLE smoke both PASSED on hardware 2026-09-15.)
   Zwift first").
   *Done when:* a clean machine can install and launch the bridge from the written
   instructions alone and reach a working telemetry + control round-trip.
+  — packaging complete 2026-09-15 (acceptance pending a CI release build + hardware
+  round-trip): chose **portable single-file executables** (Linux + Windows) built
+  with PyInstaller, mirroring the sister `click-bluetooth-bridge` project — no
+  Python/conda needed on the target. `ftms-bridge.spec` (onefile console;
+  `collect_submodules` for bleak / bleak-retry-connector / pyftms, + dbus_fast on
+  Linux; no bundled config — the bridge is CLI-flag configured) drives it via
+  `pyinstaller_entry.py` (thin launcher → `ftmsbridge.__main__.main`).
+  `.github/workflows/release.yml` = manual `workflow_dispatch`, matrix
+  `ubuntu-22.04` (old glibc) + `windows-latest`, **Python 3.12** (pyftms needs
+  `typing.override`), publishes both to a GitHub Release. README gained Quick
+  start / Usage / Build / Troubleshooting sections (portable download, run from
+  source, `--allow-control` + localhost-only safety, single-channel "disconnect
+  Zwift first", Linux `bluetoothctl`/bluez-utils dep). No autostart/service recipe
+  (programmer's call). Verified locally on Linux: the built 11 MB binary runs
+  `--help` (exit 0) and `set-mode erg 150` dry run prints `059600` (bundled pyftms
+  + control encoding intact); BLE paths behave identically to source (this dev box
+  has no BT). 68 tests still green (`python -m pytest`).
 
 ---
 
