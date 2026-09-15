@@ -200,9 +200,9 @@ Exact JSON shapes for every frame are in
 - **FTMS protocol parsing:** **in-house** — `pyftms`'s IBD parser asserts on the
   proprietary trailing bytes some trainers append (our dev D100 does), so the bridge
   reads Feature/Range over GATT directly, parses Indoor Bike Data with its own
-  tolerant parser, and hand-rolls the control point (byte-verified against `pyftms`,
-  which is kept only for the `discover` diagnostic). Full rationale:
-  [`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §4–§5.
+  tolerant parser, and hand-rolls the control point (byte-verified against `pyftms`).
+  `pyftms` has since been dropped entirely (`discover` reuses the client's GATT
+  reads). Full rationale: [`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §4–§5.
 - **Bridge transport:** Python `websockets` package
 - **Godot side:** built-in `WebSocketPeer`, no third-party addon
 

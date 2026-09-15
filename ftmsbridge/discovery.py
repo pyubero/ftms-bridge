@@ -30,6 +30,35 @@ log = logging.getLogger(__name__)
 # device announces itself.
 FTMS_SERVICE_UUID = "00001826-0000-1000-8000-00805f9b34fb"
 
+# FTMS advertisement Service Data layout (SIG "Fitness Machine" AD type):
+#   byte 0    : Flags (bit 0 = Fitness Machine Available)
+#   bytes 1-2 : Fitness Machine Type — a uint16 LE bitfield, one bit per type.
+# We render the set bits to the SIG names (matching pyftms's MachineType.name),
+# so `discover` still prints the machine type without depending on pyftms.
+_MACHINE_TYPE_BITS = (
+    "TREADMILL",       # bit 0
+    "CROSS_TRAINER",   # bit 1
+    "STEP_CLIMBER",    # bit 2
+    "STAIR_CLIMBER",   # bit 3
+    "ROWER",           # bit 4
+    "INDOOR_BIKE",     # bit 5
+)
+
+
+def fitness_machine_type(adv: AdvertisementData) -> str:
+    """Machine type from the FTMS advertisement service data (e.g. INDOOR_BIKE).
+
+    Returns "UNKNOWN" when the device doesn't advertise FTMS service data or no
+    type bit is set; joins multiple set bits with "|" (rare). Pure and defensive
+    so a short/absent field never raises — it just yields "UNKNOWN".
+    """
+    data = (adv.service_data or {}).get(FTMS_SERVICE_UUID)
+    if not data or len(data) < 3:
+        return "UNKNOWN"
+    type_bits = int.from_bytes(data[1:3], "little")
+    names = [name for i, name in enumerate(_MACHINE_TYPE_BITS) if type_bits & (1 << i)]
+    return "|".join(names) if names else "UNKNOWN"
+
 
 async def scan_for_ftms(
     timeout: float,
@@ -224,7 +253,7 @@ async def safe_disconnect(machine) -> None:
 
     Bounded and error-tolerant so cleanup can neither hang nor mask the original
     cause. Duck-typed: accepts anything with `is_connected`, `disconnect()`, and
-    `address` — both the pyftms `FitnessMachine` (discovery) and our `FtmsClient`.
+    `address` — our `FtmsClient` and the raw bleak client the dev helpers use.
     """
     if not machine.is_connected:
         return

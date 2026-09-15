@@ -32,18 +32,17 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          # 3.12, not 3.11: pyftms 0.2.20 imports typing.override (3.12+). The
-          # frozen binary imports pyftms (capability discovery + control encoding),
-          # so the build interpreter must be 3.12. Its <3.13 cap still holds.
+          # 3.12 for parity with environment.yml (pyftms, which once forced 3.12,
+          # is gone — see that file). Kept explicit so the frozen binary matches.
           python-version: "3.12"
 
       - name: Install dependencies
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          # Runtime deps (pinned to match environment.yml). pyftms pulls in
-          # bleak-retry-connector==3.5.0 and (on Linux) dbus-fast transitively.
-          pip install "bleak==3.0.2" "pyftms==0.2.20" "websockets==17.1" "pyinstaller==6.11.1"
+          # Runtime deps (pinned to match environment.yml). bleak-retry-connector
+          # is now explicit (was transitive via pyftms) and brings dbus-fast on Linux.
+          pip install "bleak==3.0.2" "bleak-retry-connector==3.5.0" "websockets==17.1" "pyinstaller==6.11.1"
 
       - name: Build executable
         run: pyinstaller ftms-bridge.spec --clean --noconfirm

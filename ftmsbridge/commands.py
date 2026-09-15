@@ -12,52 +12,55 @@ import contextlib
 import logging
 import time
 
-from pyftms import FitnessMachine, NotFitnessMachineError, get_client
-
 from .cli import MODES, apply_mode, mode_params
 from .client import ControlMode, FtmsClient, build_command_plan
 from .config import BridgeConfig
-from .discovery import safe_disconnect, select_single_device
+from .discovery import fitness_machine_type, safe_disconnect, select_single_device
 
 log = logging.getLogger(__name__)
 
-# SPECS §2.1 mode model → pyftms setting name → the range key that bounds it.
-# SIM (gradient) surfaces in pyftms as the Indoor Bike Simulation *component*
-# settings (grade / wind_speed / …), so `grade` is the mode indicator; FTMS has
-# no dedicated gradient-range characteristic, so its closest device-reported
-# bound is the inclination range (often absent).
+# SPECS §2.1 mode model → the client capability flag → the range attribute that
+# bounds it. SIM (gradient) has no dedicated FTMS gradient-range characteristic,
+# so its closest device-reported bound is the inclination range (often absent).
 _DISCOVERY_MODES = (
-    ("ERG (target power)", "target_power", "target_power"),
-    ("RESISTANCE (target level)", "target_resistance", "target_resistance"),
-    ("SIM (gradient)", "grade", "target_inclination"),
+    ("ERG (target power)", "supports_erg", "power_range"),
+    ("RESISTANCE (target level)", "supports_resistance", "resistance_range"),
+    ("SIM (gradient)", "supports_sim", "inclination_range"),
 )
 
 
 # ── discover (M0.2) ────────────────────────────────────────────────────────
-def format_capabilities(machine: FitnessMachine) -> str:
-    """Render the connected machine's discovered capabilities as text."""
-    settings = machine.supported_settings
-    ranges = machine.supported_ranges
+def format_capabilities(dev, adv, client: FtmsClient,
+                        device_info: dict[str, str]) -> str:
+    """Render the connected device's discovered capabilities as text.
 
+    Capabilities and ranges come straight from `client` (read from the FTMS
+    Feature/range characteristics); the machine type comes from the advertisement
+    and the device info from the Device Information Service.
+    """
     lines = [
         "── Discovered capabilities ─────────────────────────────",
-        f"Machine type : {machine.machine_type.name}",
-        f"Name         : {machine.name}",
-        f"Address      : {machine.address}",
-        f"Device info  : {dict(machine.device_info)}",
+        f"Machine type : {fitness_machine_type(adv)}",
+        f"Name         : {dev.name}",
+        f"Address      : {dev.address}",
+        f"Device info  : {device_info}",
         "Control modes (assumed unsupported until reported):",
     ]
-    for label, setting_key, range_key in _DISCOVERY_MODES:
-        supported = setting_key in settings
-        rng = ranges.get(range_key)
+    raw_ranges: dict[str, tuple] = {}
+    for label, flag_attr, range_attr in _DISCOVERY_MODES:
+        supported = getattr(client, flag_attr)
+        rng = getattr(client, range_attr)
         rng_txt = ("no range reported" if rng is None
                    else f"{rng.min_value}..{rng.max_value} (step {rng.step})")
         mark = "x" if supported else " "
         lines.append(f"  [{mark}] {label:<26} range: {rng_txt}")
+        if rng is not None:
+            raw_ranges[range_attr] = tuple(rng)
 
-    lines.append(f"Raw supported settings : {list(settings)}")
-    lines.append("Raw supported ranges   : "
-                 f"{ {k: tuple(v) for k, v in ranges.items()} }")
+    supported_settings = [flag for _, flag, _ in _DISCOVERY_MODES
+                          if getattr(client, flag)]
+    lines.append(f"Raw supported settings : {supported_settings}")
+    lines.append(f"Raw supported ranges   : {raw_ranges}")
     lines.append("────────────────────────────────────────────────────────")
     return "\n".join(lines)
 
@@ -70,19 +73,14 @@ async def run_discover(config: BridgeConfig, address: str | None,
     `finally` releases the device on every path.
     """
     dev, adv = await select_single_device(config, address, name)
-    try:
-        machine = get_client(dev, adv)
-    except NotFitnessMachineError:
-        log.error("%s advertises FTMS but did not report a machine type in its "
-                  "advertisement; cannot open an FTMS client for it.", dev.address)
-        return 1
-
+    client = FtmsClient(dev, adv, auto_reconnect=False, config=config)
     log.info("Connecting to %s [%s]…", dev.name or "<unknown>", dev.address)
     try:
-        await machine.connect()
-        print(format_capabilities(machine))
+        await client.connect()
+        device_info = await client.read_device_info()
+        print(format_capabilities(dev, adv, client, device_info))
     finally:
-        await safe_disconnect(machine)
+        await safe_disconnect(client)
     return 0
 
 

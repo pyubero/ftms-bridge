@@ -1,12 +1,16 @@
 name: ftms-bridge
 dependencies:
-  # 3.12, not 3.11: pyftms 0.2.20 imports typing.override (Python 3.12+),
-  # despite declaring Requires-Python >=3.11. Its <3.13 cap still holds.
+  # Kept at 3.12 for parity with the release/CI build. pyftms (which forced 3.12
+  # via its typing.override import) is no longer a dependency, so this floor
+  # could be relaxed to 3.11 if ever needed.
   - python=3.12
   - pip
   - pip:
       - bleak==3.0.2
-      - pyftms==0.2.20
+      # bleak-retry-connector was previously pulled in transitively by pyftms;
+      # the live bridge (client.py) imports it directly, so it's pinned here now
+      # that pyftms is gone. It brings dbus-fast transitively on Linux.
+      - bleak-retry-connector==3.5.0
       - websockets==17.1
       # Test suite (M0.9): pytest + async support. No hardware needed to run it.
       - pytest==8.3.4

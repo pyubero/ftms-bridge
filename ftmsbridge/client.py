@@ -45,6 +45,17 @@ RESISTANCE_RANGE_UUID = "00002ad6-0000-1000-8000-00805f9b34fb"
 POWER_RANGE_UUID = "00002ad8-0000-1000-8000-00805f9b34fb"
 CONTROL_POINT_UUID = "00002ad9-0000-1000-8000-00805f9b34fb"
 
+# Device Information Service (0x180A) characteristics — all optional. Read only
+# by `discover` for its informational header (replaces pyftms's device_info).
+_DEVICE_INFO_CHARS = {
+    "manufacturer": "00002a29-0000-1000-8000-00805f9b34fb",
+    "model": "00002a24-0000-1000-8000-00805f9b34fb",
+    "serial": "00002a25-0000-1000-8000-00805f9b34fb",
+    "hardware_rev": "00002a27-0000-1000-8000-00805f9b34fb",
+    "firmware_rev": "00002a26-0000-1000-8000-00805f9b34fb",
+    "software_rev": "00002a28-0000-1000-8000-00805f9b34fb",
+}
+
 # Wire traffic (BLE control-point + telemetry bytes) — surfaced by `--verbose`
 # via the dedicated `ftmsbridge.wire` logger (see cli.setup_logging).
 wire = logging.getLogger("ftmsbridge.wire")
@@ -296,10 +307,28 @@ class FtmsClient:
             self.resistance_range = await self._read_range(RESISTANCE_RANGE_UUID, 0.1)
         if self.supports_sim:
             # The Supported Inclination Range (0x2AD5) is optional even when SIM
-            # is supported (the D100 omits it), so read it defensively — stays
+            # is supported (some trainers omit it), so read it defensively — stays
             # None and is reported as null when the device doesn't expose it.
+            # (The Van Rysel/Decathlon HT does report it: 0.0..6.0, step 0.1.)
             with contextlib.suppress(Exception):
                 self.inclination_range = await self._read_range(INCLINATION_RANGE_UUID, 0.1)
+
+    async def read_device_info(self) -> dict[str, str]:
+        """Read the Device Information Service (0x180A) fields, if present.
+
+        Every characteristic is optional, so each read is defensive — an absent
+        field is simply omitted. Values are UTF-8 strings with trailing NULs
+        stripped. Informational only (used by `discover`); never gates control.
+        """
+        assert self._client is not None
+        info: dict[str, str] = {}
+        for key, uuid in _DEVICE_INFO_CHARS.items():
+            with contextlib.suppress(Exception):
+                raw = await self._client.read_gatt_char(uuid)
+                text = bytes(raw).decode("utf-8", "replace").rstrip("\x00").strip()
+                if text:
+                    info[key] = text
+        return info
 
     async def _read_range(self, uuid: str, resolution: float) -> SettingRange:
         assert self._client is not None

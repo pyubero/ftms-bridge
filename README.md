@@ -80,8 +80,8 @@ pyinstaller ftms-bridge.spec --clean --noconfirm
 
 CI runs the *same* spec on Linux + Windows on demand:
 `.github/workflows/release.yml` (Actions → **Build portable release** → Run
-workflow) builds both and publishes them to a GitHub Release. It must build with
-Python **3.12** — `pyftms` needs `typing.override`.
+workflow) builds both and publishes them to a GitHub Release. It builds with
+Python **3.12** for parity with `environment.yml`.
 
 ## Troubleshooting
 
@@ -177,13 +177,13 @@ whatever the connected device actually supports. The *Van Rysel D100 (Zwift
 Edition)* is only the device we happen to develop against; its specific quirks must
 never be baked in as assumptions.
 
-**Libraries:** `bleak` (cross-platform BLE) and `websockets` (transport). FTMS
-parsing is **in-house**: the bridge reads the Feature/Range characteristics over
-GATT directly, parses Indoor Bike Data with its own parser, and hand-rolls the
-control point — because `pyftms` 0.2.20's Indoor Bike Data parser asserts on the
-non-standard trailing bytes some trainers send (e.g. our dev D100). `pyftms` is
-kept only for the `discover` diagnostic, which uses it to format the device's
-reported capabilities.
+**Libraries:** `bleak` (cross-platform BLE) + `bleak-retry-connector`, and
+`websockets` (transport). FTMS handling is entirely **in-house**: the bridge
+reads the Feature/Range characteristics over GATT directly, parses Indoor Bike
+Data with its own parser, and hand-rolls the control point — because `pyftms`
+0.2.20's Indoor Bike Data parser asserts on the non-standard trailing bytes some
+trainers send (e.g. our dev D100). `pyftms` is no longer a dependency (`discover`
+now formats capabilities from the same GATT reads the live bridge uses).
 
 ## Limitations
 

@@ -17,13 +17,11 @@ import sys
 from PyInstaller.utils.hooks import collect_submodules
 
 # bleak and bleak-retry-connector load their OS BLE backend (BlueZ / WinRT)
-# dynamically, and pyftms is imported for capability discovery + control-point
-# encoding -- their submodules are invisible to static analysis, so pull them in
-# explicitly.
+# dynamically -- their submodules are invisible to static analysis, so pull them
+# in explicitly.
 hiddenimports = (
     collect_submodules("bleak")
     + collect_submodules("bleak_retry_connector")
-    + collect_submodules("pyftms")
 )
 if sys.platform == "linux":
     # Linux BLE goes through dbus-fast (transitive via bleak / bleak-retry-connector).
