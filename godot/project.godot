@@ -1,5 +1,5 @@
 ; Engine configuration file.
-; Godot 4.7 project — Phase 1 FTMS prototype (see ../SPECS.md, ../MILESTONES.md).
+; Godot 4.7 project — Phase 1 FTMS prototype (see ../MILESTONES.md, ../docs/phase-1-specs.md).
 ; The main scene is referenced by path (not uid) so the project opens cleanly
 ; even before Godot regenerates its .godot/ cache.
 

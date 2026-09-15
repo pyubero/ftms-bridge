@@ -1,15 +1,15 @@
 class_name CyclingInput
 extends Resource
 
-## Plain-data, transport-agnostic snapshot of rider input (SPECS §2.2).
+## Plain-data, transport-agnostic snapshot of rider input (docs/phase-1-specs.md §4).
 ##
 ## Whatever source is active (FTMSDevice now; a keyboard/synthetic source in
 ## Phase 2) fills this in. It always holds the *last known* sample and never
 ## extrapolates or invents data — smoothing/interpolation is BikeController's job
-## (SPECS §2.3). BikeController consumes only this type and has no knowledge of
+## (docs/phase-1-specs.md §5). BikeController consumes only this type and has no knowledge of
 ## FTMS, BLE, or the WebSocket bridge; that is the swap boundary being validated.
 ##
-## ── Source provider contract (the swap boundary; SPECS §2.2, §4 Phase 2) ──
+## ── Source provider contract (the swap boundary; docs/phase-1-specs.md §4, phase-2-specs.md §2) ──
 ## A "source provider" is any Node exposing:
 ##     get_cycling_input() -> CyclingInput
 ## returning its *last-known* snapshot (never extrapolated). Consumers

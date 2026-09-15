@@ -2,11 +2,12 @@
 
 A localhost **bridge** between a real FTMS smart trainer and Godot.
 
-This folder is **Phase 0** of the prototype described in [`SPECS.md`](./SPECS.md):
-a standalone Python process that connects to the trainer over Bluetooth (BLE /
-FTMS) and re-publishes its telemetry — and accepts its control commands — as
-JSON over a local WebSocket. Godot is **not** built here yet; only the Python
-side and the wire contract it speaks.
+This folder is **Phase 0** of the prototype (roadmap in [**Status &
+roadmap**](#status--roadmap) below, per-phase design in [`docs/`](./docs)): a
+standalone Python process that connects to the trainer over Bluetooth (BLE / FTMS)
+and re-publishes its telemetry — and accepts its control commands — as JSON over a
+local WebSocket. The Godot side lives in [`godot/`](./godot) (Phases 1–2); this
+folder is only the Python side and the wire contract it speaks.
 
 ## Quick start
 
@@ -130,7 +131,7 @@ throwaway work.
   **Fitness Machine Feature / Supported Range** characteristics (capability
   discovery).
 - Translate FTMS control-point operations to/from the explicit **mode model**
-  (`ERG` / `RESISTANCE` / `SIM`) from `SPECS.md §2.1`.
+  (`ERG` / `RESISTANCE` / `SIM`) — the mode model in [`docs/phase-1-specs.md`](./docs/phase-1-specs.md) §3.
 - Own reconnection (automatic, fixed-cadence retries) so the future Godot client
   never has to drive the retry loop.
 - Serve a WebSocket endpoint (e.g. `ws://127.0.0.1:8765`) that emits telemetry
@@ -152,7 +153,7 @@ The bridge wears two hats at once:
 
 That dual role is why "server" alone is ambiguous — hence "bridge."
 
-**Wire format** (the implemented contract, per `SPECS.md §3.1`):
+**Wire format** (the implemented contract; full JSON shapes in [`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §3):
 
 ```jsonc
 // bridge → Godot
@@ -207,13 +208,57 @@ now formats capabilities from the same GATT reads the live bridge uses).
 These are deferred — do not build them in this folder:
 
 - **The Godot / GDScript side** — `FTMSDevice`, `CyclingInput`,
-  `BikeController`, `DebugKeyboardInput` (`SPECS.md` Phases 1–2).
+  `BikeController`, `DebugKeyboardInput` (Phases 1–2, now in [`godot/`](./godot);
+  see [`docs/phase-1-specs.md`](./docs/phase-1-specs.md) and
+  [`docs/phase-2-specs.md`](./docs/phase-2-specs.md)).
 - **Native GDExtension** speaking BLE GATT directly (Rust + `gdext`, possibly
   atop the `btleplug`-based GDBLE extension) — the eventual replacement for
-  this whole bridge, tracked as a separate spec.
+  this whole bridge, tracked as a separate spec. This is the substance of
+  **Phase 3**: first *evaluate* whether the API shape (signals, mode enum,
+  capability flags) held up under real use, before any native work.
 - **Physics / virtual-gearing fidelity** — placeholder only in the prototype.
 - **macOS / Android** support.
 - **Multi-device sessions** (e.g. a separate ANT+/BLE HR strap).
 
-See [`SPECS.md`](./SPECS.md) for the full design, the mode model, signal list,
-and open questions.
+**Open questions carried forward** (not blocking; to settle during Phase 3):
+
+- `BikeController` smoothing/interpolation algorithm — a `smoothing=0.12` EMA is
+  in place ([`docs/phase-1-specs.md`](./docs/phase-1-specs.md) §5) but still
+  wants a hands-on pass against real device notification jitter before it's
+  settled.
+- Whether `heart_rate` stays an FTMS-reported-only field on `FTMSDevice`, or
+  becomes a separate `HRDevice` node once a real HR strap is in the loop
+  (currently FTMS-only to avoid scope creep).
+- *(Reconnection backoff was an open question — **resolved in Phase 0**: fixed
+  cadence, see [`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §7.)*
+
+## Status & roadmap
+
+Per-phase detail — including the milestone tables and their *done when*
+criteria — lives in [`docs/`](./docs); this is the at-a-glance picture.
+
+- **Phase 0 — Python bridge (this folder).** Done; the live bridge, control,
+  reconnection, tests, and packaging are complete. The one open item is M0.10
+  *acceptance* (CI release build + a telemetry/control round-trip from the
+  portable binary). Detail + milestone log:
+  [`docs/phase-0-specs.md`](./docs/phase-0-specs.md) §9.
+- **Phase 1 — Godot client ([`godot/`](./godot)).** Code-complete
+  (`FTMSDevice`, `CyclingInput`, `BikeController` + demo harness); every
+  milestone is 🔧 (written, not yet hardware-proven). Detail:
+  [`docs/phase-1-specs.md`](./docs/phase-1-specs.md) §8.
+- **Phase 2 — source-agnostic swap ([`godot/`](./godot)).** Code-complete
+  (`DebugKeyboardInput` + `InputRouter`; `BikeController` untouched); all 🔧.
+  Detail: [`docs/phase-2-specs.md`](./docs/phase-2-specs.md) §6.
+- **Phase 3 — deferred evaluation** before any native GDExtension work — see
+  **Future directions** above for its scope and the open questions.
+
+**The one remaining gate for Phases 1 & 2** is executing the guided manual
+runbook ([`godot/README.md`](./godot/README.md)) on a Bluetooth-capable host
+with Godot 4.7 and the trainer — this dev box has neither, so every *done when*
+flips to ✅ only after that run.
+
+> **Device-agnostic invariant (every phase).** The bridge must work with any
+> FTMS-compliant trainer: capabilities, ranges, and available fields are
+> discovered at runtime from the device's own FTMS characteristics — never
+> hardcoded from the D100 (our development device only). See **Device-agnostic
+> by design** above.

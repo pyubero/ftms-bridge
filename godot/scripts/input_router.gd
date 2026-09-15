@@ -2,7 +2,7 @@ class_name InputRouter
 extends Node
 
 ## A source multiplexer: forwards the *active* provider's CyclingInput so the
-## source feeding a consumer can be swapped at runtime (SPECS §4 Phase 2, M2.4).
+## source feeding a consumer can be swapped at runtime (docs/phase-2-specs.md §4, M2.4).
 ##
 ## Why this exists: BikeController resolves its provider once in _ready() and
 ## never re-reads it, so switching sources live without editing BikeController

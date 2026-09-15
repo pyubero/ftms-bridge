@@ -2,7 +2,7 @@ class_name BikeController
 extends Node2D
 
 ## Consumes a CyclingInput each physics tick and turns it into forward motion
-## (SPECS §2.3). It knows nothing about FTMS, BLE, or the WebSocket bridge — it
+## (docs/phase-1-specs.md §5). It knows nothing about FTMS, BLE, or the WebSocket bridge — it
 ## only ever reads a CyclingInput from an assigned provider. That is the swap
 ## boundary the prototype exists to validate: in Phase 2 a keyboard/synthetic
 ## source will feed the exact same input with no change here.

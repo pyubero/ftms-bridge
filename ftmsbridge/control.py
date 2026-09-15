@@ -117,7 +117,7 @@ def encode_set_indoor_bike_simulation(
     Parameter order on the wire is wind speed, grade, rolling-resistance
     coefficient (crr), wind-resistance coefficient (cw). `grade_percent` is the
     ride input; the coefficients default to 0 (pure grade) because ride-model
-    tuning lives on the Godot side (SPECS §2.3), not in the bridge.
+    tuning lives on the Godot side (docs/phase-1-specs.md §5), not in the bridge.
     """
     wind = _scaled_s16(wind_speed_mps, 0.001, "wind speed")
     grade = _scaled_s16(grade_percent, 0.01, "grade")

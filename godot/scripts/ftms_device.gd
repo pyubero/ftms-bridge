@@ -1,8 +1,8 @@
 class_name FTMSDevice
 extends Node
 
-## Thin GDScript WebSocketPeer client of the Phase-0 Python bridge (SPECS §2.1,
-## §3.1). Wraps a single FTMS trainer connection: exposes telemetry, capabilities
+## Thin GDScript WebSocketPeer client of the Phase-0 Python bridge
+## (docs/phase-1-specs.md §3, phase-0-specs.md §3). Wraps a single FTMS trainer connection: exposes telemetry, capabilities
 ## discovered at runtime from the device, and an explicit mode-based control API,
 ## and re-exposes the bridge's connection lifecycle as Godot signals.
 ##
@@ -18,7 +18,7 @@ extends Node
 ##   - bridge <-> Godot (WebSocket): if the bridge process itself dies, we detect
 ##     the closed socket and auto-redial on a fixed cadence.
 
-# ── Control mode model (SPECS §2.1): modes are mutually exclusive on hardware ──
+# ── Control mode model (docs/phase-1-specs.md §3): modes are mutually exclusive on hardware ──
 enum ControlMode { NONE, ERG, RESISTANCE, SIM }
 
 const _MODE_FROM_STRING := {
@@ -37,7 +37,7 @@ var cadence: float = 0.0
 var speed: float = 0.0
 var heart_rate: int = 0
 ## Engine time (seconds) of the most recent telemetry sample, so consumers can
-## detect staleness independent of BikeController's smoothing (SPECS §2.1).
+## detect staleness independent of BikeController's smoothing (docs/phase-1-specs.md §3).
 var last_update_time: float = 0.0
 
 # ── Capabilities (populated on the connect frame; false/zero until reported) ──
@@ -53,7 +53,7 @@ var current_mode: int = ControlMode.NONE
 ## True while the bridge reports a live trainer connection.
 var is_connected: bool = false
 
-# ── Signals (SPECS §2.1) ──
+# ── Signals (docs/phase-1-specs.md §3) ──
 signal on_connect()
 signal on_disconnect(reason: String)
 signal on_reconnecting(attempt: int)
@@ -152,7 +152,7 @@ func _drain_packets() -> void:
 			_dispatch(parsed)
 
 
-# ── Frame dispatch (SPECS §3 wire format) ──
+# ── Frame dispatch (docs/phase-0-specs.md §3 wire format) ──
 func _dispatch(frame: Dictionary) -> void:
 	match frame.get("type", ""):
 		"connect":
@@ -195,7 +195,7 @@ func _apply_capabilities(caps: Dictionary) -> void:
 	power_range = _range_to_vector2(caps.get("power_range"))
 	resistance_range = _range_to_vector2(caps.get("resistance_range"))
 	# Bridge sends the incline range under the wire key "gradient_range" (same
-	# characteristic as the supports_target_gradient flag); SPECS §2.1 names it
+	# characteristic as the supports_target_gradient flag); the API names it
 	# incline_range here.
 	incline_range = _range_to_vector2(caps.get("gradient_range"))
 

@@ -19,7 +19,7 @@ from .discovery import fitness_machine_type, safe_disconnect, select_single_devi
 
 log = logging.getLogger(__name__)
 
-# SPECS §2.1 mode model → the client capability flag → the range attribute that
+# The mode model (docs/phase-1-specs.md §3) → the client capability flag → the range attribute that
 # bounds it. SIM (gradient) has no dedicated FTMS gradient-range characteristic,
 # so its closest device-reported bound is the inclination range (often absent).
 _DISCOVERY_MODES = (

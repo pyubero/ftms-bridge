@@ -18,7 +18,7 @@ Safety:
   capability + range gating (nothing out-of-range/unsupported reaches the wire),
   and the device is released on exit.
 
-Wire format (SPECS §3.1). Bridge → client:
+Wire format (docs/phase-0-specs.md §3). Bridge → client:
     {"type":"connect","capabilities":{...}}
     {"type":"telemetry","power":210,"cadence":null,"speed":31.2,"heart_rate":null,"timestamp":1234.56}
     {"type":"disconnect","reason":"..."}   {"type":"reconnecting","attempt":2}

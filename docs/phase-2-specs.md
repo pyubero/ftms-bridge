@@ -4,10 +4,9 @@
 > keyboard source, the runtime source-switch, and the demo wiring are written and
 > statically consistent, but the dev box has **no Godot**, so the swap is proven
 > only by the guided run in [`../godot/README.md`](../godot/README.md). This file
-> is the consolidated Phase-2 reference. See also the Phase-1 client core
-> ([`phase-1-specs.md`](phase-1-specs.md)), API design
-> ([`../SPECS.md`](../SPECS.md) §2, §4), and status
-> ([`../MILESTONES.md`](../MILESTONES.md)).
+> is the consolidated Phase-2 reference. See also the Phase-1 client core + API
+> design ([`phase-1-specs.md`](phase-1-specs.md)); status is the milestone table
+> in §6 below and the [README roadmap](../README.md#status--roadmap).
 
 ---
 
@@ -40,7 +39,8 @@ A **source provider** is any `Node` exposing:
 get_cycling_input() -> CyclingInput
 ```
 
-returning its *last-known* snapshot (never extrapolated; SPECS §2.2). Consumers
+returning its *last-known* snapshot (never extrapolated; sample-hold contract,
+[`phase-1-specs.md`](phase-1-specs.md) §4). Consumers
 (`BikeController`) depend only on that one method — no source-specific types — so
 any provider is interchangeable. The contract is documented in one place, the
 header of `scripts/cycling_input.gd`. Providers in the project:

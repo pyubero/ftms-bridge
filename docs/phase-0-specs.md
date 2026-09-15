@@ -2,11 +2,12 @@
 
 > **Status: Phase 0 complete.** This file is the lossless archive of all Phase-0
 > implementation detail, decisions, and milestone-completion notes, consolidated
-> from `SPECS.md`, `MILESTONES.md`, and `CLAUDE.md` so those living docs can stay
-> lean as work moves to the Godot phases (Phase 1–3). Nothing here was discarded —
-> it was moved out of the working docs. For the forward-looking Godot-side API
-> design see [`../SPECS.md`](../SPECS.md) §2–§3; for current status see
-> [`../MILESTONES.md`](../MILESTONES.md).
+> from the original design spec, the original milestone tracker, and `CLAUDE.md`
+> so those living docs can stay lean as work moves to the Godot phases (Phase
+> 1–3). Nothing here was discarded — it was moved out of the working docs. For the
+> forward-looking Godot-side API design see [`phase-1-specs.md`](phase-1-specs.md)
+> / [`phase-2-specs.md`](phase-2-specs.md); for current status see §9 below and the
+> [README roadmap](../README.md#status--roadmap).
 
 ---
 
@@ -44,7 +45,7 @@ with Godot over a localhost WebSocket using Godot 4's built-in `WebSocketPeer`
 └──────────────────────────────┘                                    └───────────────────────────┘
 ```
 
-**Why not embed Python in Godot for the prototype (SPECS §3.1):**
+**Why not embed Python in Godot for the prototype:**
 - Both `py4godot` and the Godot-4 branch of `godot-python` are explicitly marked
   unstable/WIP by their maintainers as of 2026; neither is a good foundation for
   something latency-sensitive like BLE control-point writes.
@@ -133,8 +134,8 @@ consumers always see a stable key set (`power`/`cadence`/`speed`/`heart_rate`).
 **Decision (2026-09-10):** the live bridge owns its own bleak + bleak-retry-connector
 connection and speaks FTMS directly (our `ibd.py` + hand-rolled control point);
 pyftms NOT used at runtime — pyftms can't own the single shared connection without
-crashing on the D100's proprietary telemetry tail. Overrides SPECS §3.2's original
-pyftms choice.
+crashing on the D100's proprietary telemetry tail. Overrides the original design's
+pyftms choice (§4 above).
 
 **Gotcha:** pyftms 0.2.20 imports `typing.override`, so it needs Python **3.12**
 despite declaring `>=3.11`; env and CI are pinned to 3.12.
@@ -205,7 +206,7 @@ Dry-run byte plans (verify a refactor didn't regress): `set-mode erg 150` prints
 **Reconnect schedule (decision 2026-09-10):** fixed cadence — **30 attempts at 2 s,
 then every 10 s indefinitely** (never gives up while running) — deliberately *not*
 exponential-backoff-with-a-cap, so a brief mid-ride drop recovers fast and a long
-session never gives up. Deviates from SPECS §2.1/§6 "capped attempts" by the
+session never gives up. Deviates from the original design's "capped attempts" by the
 programmer's call.
 
 **M0.5 client:** `FtmsClient(on_event=…, auto_reconnect=True)` auto-reconnects on
@@ -313,8 +314,9 @@ pure): the FtmsClient connect/reconnect I/O paths and the `run_*` orchestration 
 
 ## 9. Milestone completion log (M0.1 – M0.10)
 
-Detailed proof notes, moved verbatim from `MILESTONES.md`. A milestone counted as
-done only when its *done when* criterion was met — not when the code merely existed.
+Detailed proof notes, moved verbatim from the original milestone tracker. A
+milestone counted as done only when its *done when* criterion was met — not when
+the code merely existed.
 
 **M0.1 — Scaffolding.** *Done when:* the project installs into a clean env and the
 entry point starts and exits cleanly (even as a no-op).
@@ -474,12 +476,12 @@ BLE paths behave identically to source (this dev box has no BT). 68 tests still 
 - 2026-09-10 — the live bridge owns its own bleak + bleak-retry-connector connection and
   speaks FTMS directly (our IBD parser + hand-rolled control point); pyftms NOT used at
   runtime (kept only for the discovery tool) — pyftms can't own the single shared
-  connection without crashing on the D100's proprietary telemetry tail. Overrides SPECS
-  §3.2's pyftms choice.
+  connection without crashing on the D100's proprietary telemetry tail. Overrides the
+  original design's pyftms choice.
 - 2026-09-10 — reconnect schedule = 30 attempts × 2s then 10s forever (never gives up
   while running), fixed cadence not exponential backoff — brief mid-race drops must
-  recover ASAP and a session should keep trying. Deviates from SPECS §2.1/§6 "capped
-  attempts" by the programmer's call.
+  recover ASAP and a session should keep trying. Deviates from the original design's
+  "capped attempts" by the programmer's call.
 - 2026-09-10 — WS server: control is opt-in (`--allow-control`, telemetry-only default),
   bound to 127.0.0.1 only, and missing telemetry fields sent as `null` not omitted —
   real hardware must not be network-reachable or driven by default, and a stable key set

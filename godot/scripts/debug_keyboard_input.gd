@@ -1,8 +1,8 @@
 class_name DebugKeyboardInput
 extends Node
 
-## Keyboard-driven CyclingInput source for hardware-free development (SPECS §4
-## Phase 2). Same provider contract as FTMSDevice (see CyclingInput's header):
+## Keyboard-driven CyclingInput source for hardware-free development
+## (docs/phase-2-specs.md §3). Same provider contract as FTMSDevice (see CyclingInput's header):
 ## get_cycling_input() returns the last-known snapshot, source="keyboard". It only
 ## ever holds the last value set by the keys — it never extrapolates or invents
 ## data, exactly like the real source (smoothing stays BikeController's job).

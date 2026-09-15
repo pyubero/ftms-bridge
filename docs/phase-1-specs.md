@@ -4,9 +4,9 @@
 > GDScript client for the Phase-0 bridge is written and statically consistent, but
 > the dev box has **no Godot and no Bluetooth**, so every *done when* flips to ✅
 > only after the guided run in [`../godot/README.md`](../godot/README.md). This
-> file is the consolidated reference for the Phase-1 implementation so the living
-> docs stay lean. Forward-looking API design: [`../SPECS.md`](../SPECS.md) §2–§3;
-> current status: [`../MILESTONES.md`](../MILESTONES.md); Phase-0 bridge archive:
+> file is the consolidated reference + API design for the Phase-1 implementation so
+> the living docs stay lean. Current status: the milestone table in §8 below and
+> the [README roadmap](../README.md#status--roadmap); Phase-0 bridge archive:
 > [`phase-0-specs.md`](phase-0-specs.md).
 
 ---
@@ -64,7 +64,7 @@ that never reports cadence doesn't get zeroed every frame).
 `supports_target_power/resistance/gradient:bool`; `power_range`,
 `resistance_range`, `incline_range` as `Vector2(min,max)` (`ZERO` if unsupported).
 The incline range's **wire key is `gradient_range`** (same characteristic as the
-SIM support flag); the GDScript var follows SPECS §2.1's `incline_range` name. The
+SIM support flag); the GDScript var uses the API name `incline_range`. The
 client reads all six capability keys the bridge sends.
 
 **Control API (mode model):** `enum ControlMode { NONE, ERG, RESISTANCE, SIM }`;
@@ -90,7 +90,7 @@ A plain-data `Resource`: `power:int`, `cadence:float`, `timestamp:float`,
 `source:String` (`"ftms" | "keyboard" | "synthetic"`). It always holds the
 **last-known** sample and never extrapolates — smoothing is `BikeController`'s job.
 
-**Why no `heart_rate`/`speed` here (intentional, SPECS §2.2).** `CyclingInput` is
+**Why no `heart_rate`/`speed` here (intentional design choice).** `CyclingInput` is
 the *rider input that drives motion*, not full telemetry. HR and speed live on
 `FTMSDevice` as telemetry props (and on the HUD); they are not part of the snapshot
 that feeds the physics. Keeping the snapshot minimal keeps the swap boundary tight.
@@ -109,7 +109,7 @@ target node forward ∝ power. It resolves its provider by **duck-typing**: it r
 
 - Placeholder physics: `_target.position.x += smoothed_power * speed_per_watt *
   delta` (`@export speed_per_watt=1.5`), wrapping across the viewport so motion
-  stays visible. Physics fidelity is explicitly out of scope (SPECS §2.3).
+  stays visible. Physics fidelity is explicitly out of scope (placeholder only).
 - Smoothing: an EMA (`@export smoothing=0.12`) applied on top of the held sample,
   because device cadence (~1–4 Hz) is far below the 60 Hz physics tick.
 - `get_speed()` exposes the smoothed speed for the HUD.
@@ -181,7 +181,7 @@ Format: `YYYY-MM-DD — decision — reason`
   Godot (M1.6).
 - 2026-09-15 — `CyclingInput` stays `power/cadence/timestamp/source`; HR/speed are
   telemetry on `FTMSDevice`, not in the snapshot — the snapshot is rider-input that
-  drives motion, keeping the swap boundary minimal (SPECS §2.2).
+  drives motion, keeping the swap boundary minimal (§4).
 - 2026-09-15 — `BikeController` selects its provider by duck-typing
   (`has_method("get_cycling_input")`), not a shared base type — keeps the consumer
   free of any source-specific type and sets up the Phase-2 swap.

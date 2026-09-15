@@ -8,7 +8,7 @@ parser crashes on this device's proprietary packet). This module ties together:
 - capability discovery read straight from the Fitness Machine Feature / range
   characteristics (so control is gated on what the device actually supports),
 - telemetry via `ftms_ibd.parse_indoor_bike_data`,
-- the SPECS §2.1 mutually-exclusive mode model (ERG / RESISTANCE / SIM) over the
+- the mutually-exclusive mode model (ERG / RESISTANCE / SIM; docs/phase-1-specs.md §3) over the
   control point, with Request-Control, range gating, and acknowledgement.
 
 Safety: a `set_mode_*` call is refused *before any bytes are sent* if the device
