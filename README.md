@@ -14,6 +14,11 @@ roadmap**](#status--roadmap) below, per-phase design in [`docs/`](./docs)):
 
 The rest of this README covers the **bridge** and the wire contract it speaks.
 
+## ⚠️ Disclaimer 
+This project was built with the help of AI tools. However, it has also been closely
+supervised by myself, more so over strategy and approach, limit cases, usability...
+rather than specific code structure and abstraction. 
+
 ## Quick start
 
 ### Portable build (no Python, no install)
