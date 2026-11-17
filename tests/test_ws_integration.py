@@ -6,6 +6,7 @@ localhost socket — no BLE, no hardware.
 """
 import json
 
+import pytest
 import websockets
 
 from support import FakeFtmsClient, recv_until, running_bridge
@@ -79,3 +80,14 @@ async def test_malformed_input_gets_error_frame():
             await ws.send("{not valid json")
             reply = await recv_until(ws, "error")
             assert reply["type"] == "error"
+
+
+async def test_browser_origin_is_rejected():
+    """A web page can't reach the bridge: any Origin header is refused (C2)."""
+    fake = FakeFtmsClient()
+    async with running_bridge(fake, allow_control=True) as url:
+        with pytest.raises(websockets.InvalidHandshake):
+            async with websockets.connect(url, origin="https://evil.example"):
+                pass
+        async with websockets.connect(url) as ws:  # no Origin (Godot) still works
+            await recv_until(ws, "connect")

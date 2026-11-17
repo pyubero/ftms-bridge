@@ -170,7 +170,7 @@ async def _dispatch(client: FtmsClient, cmd: str, msg: dict):
 
 
 async def handle_command(client: FtmsClient, message: str, *,
-                         allow_control: bool, lock: asyncio.Lock) -> dict:
+                         allow_control: bool) -> dict:
     """Parse and (if permitted) execute one client → bridge command.
 
     Always returns a frame to send back to the requesting client. Refuses
@@ -196,14 +196,21 @@ async def handle_command(client: FtmsClient, message: str, *,
             "result_code": None,
         }
 
-    # Serialize control writes so two clients can't interleave control-point
-    # request/response exchanges on the single shared connection.
-    async with lock:
-        try:
-            result = await _dispatch(client, cmd, msg)
-        except (ValueError, TypeError) as exc:
-            return {"type": "control_result", "mode": mode, "accepted": False,
-                    "reason": f"bad parameters: {exc}", "result_code": None}
+    def refused(reason: str) -> dict:
+        return {"type": "control_result", "mode": mode, "accepted": False,
+                "reason": reason, "result_code": None}
+
+    if not client.is_connected:
+        return refused("not connected to the trainer (reconnecting?)")
+    # Control-point exchanges are serialized inside FtmsClient (shared with the
+    # reconnect restore). Any failure becomes a refusal, never a dropped socket.
+    try:
+        result = await _dispatch(client, cmd, msg)
+    except (ValueError, TypeError, OverflowError) as exc:
+        return refused(f"bad parameters: {exc}")
+    except Exception as exc:
+        log.warning("control command %s failed: %r", cmd, exc)
+        return refused(f"control failed: {exc!r}")
     return control_result_frame(mode, result)
 
 
@@ -212,7 +219,6 @@ async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
     """Run the WebSocket server until cancelled. `client` must be connected."""
     host, port = config.host, config.port
     loop = asyncio.get_running_loop()
-    lock = asyncio.Lock()
     bc_task = asyncio.create_task(broadcaster.run())
     await client.start_telemetry(broadcaster.telemetry_handler(loop))
 
@@ -228,7 +234,7 @@ async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
             async for message in ws:
                 wire.debug("WS ← %s", message)
                 reply = await handle_command(
-                    client, message, allow_control=allow_control, lock=lock)
+                    client, message, allow_control=allow_control)
                 reply_text = json.dumps(reply)
                 wire.debug("WS → %s", reply_text)
                 await ws.send(reply_text)
@@ -238,7 +244,10 @@ async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
             broadcaster.clients.discard(ws)
 
     try:
-        async with websockets.serve(handler, host, port):
+        # origins=[None]: refuse any handshake carrying an Origin header. Browsers
+        # always send one and ignore CORS for WebSockets, so without this any web
+        # page could drive the trainer; Godot/ws_probe send none.
+        async with websockets.serve(handler, host, port, origins=[None]):
             mode = "ENABLED" if allow_control else "disabled (telemetry only)"
             log.info("WebSocket bridge on ws://%s:%s — control %s", host, port, mode)
             log.info("Ctrl-C to stop (releases the trainer).")
@@ -253,7 +262,7 @@ async def run_server(config: BridgeConfig, *, allow_control: bool,
                      address: str | None = None, name: str | None = None) -> int:
     """Select the trainer, connect, and serve the WebSocket until cancelled.
 
-    Device selection (scan + refuse-if-ambiguous) is delegated to
+    Device selection (scan; prompt on a TTY, else strongest RSSI) is delegated to
     `select_single_device`, which raises `DeviceSelectionError` — the CLI guard
     turns that into the right exit code. The `finally` always releases the device.
     """
@@ -269,5 +278,5 @@ async def run_server(config: BridgeConfig, *, allow_control: bool,
                  client.supports_erg, client.supports_resistance, client.supports_sim)
         await serve(client, broadcaster, config=config, allow_control=allow_control)
     finally:
-        await safe_disconnect(client)
+        await safe_disconnect(client, config)
     return 0

@@ -3,7 +3,6 @@
 No sockets here — just the BLE-free helpers. The socket path is covered by
 test_ws_integration.py.
 """
-import asyncio
 import json
 
 import pytest
@@ -60,8 +59,7 @@ def test_to_int_watts_rejects_non_whole_and_bool():
 
 
 async def _handle(client, message, *, allow_control):
-    return await S.handle_command(client, message, allow_control=allow_control,
-                                  lock=asyncio.Lock())
+    return await S.handle_command(client, message, allow_control=allow_control)
 
 
 async def test_control_disabled_refuses_without_touching_client():
@@ -112,5 +110,39 @@ async def test_bad_parameters_rejected_not_crashed():
                           json.dumps({"cmd": "set_mode_erg", "watts": "x"}),
                           allow_control=True)
     assert reply["type"] == "control_result"
+    assert reply["accepted"] is False
+    assert "bad parameters" in reply["reason"]
+
+
+async def test_refuses_control_while_disconnected():
+    fake = FakeFtmsClient()
+    fake.is_connected = False  # e.g. mid-reconnect
+    reply = await _handle(fake, json.dumps({"cmd": "set_mode_erg", "watts": 150}),
+                          allow_control=True)
+    assert reply["accepted"] is False
+    assert "not connected" in reply["reason"]
+    assert fake.calls == []
+
+
+async def test_control_failure_becomes_refusal_not_crash():
+    fake = FakeFtmsClient()
+
+    async def times_out(_watts):
+        raise TimeoutError  # device never acknowledged
+    fake.set_mode_erg = times_out
+    reply = await _handle(fake, json.dumps({"cmd": "set_mode_erg", "watts": 150}),
+                          allow_control=True)
+    assert reply["type"] == "control_result"
+    assert reply["accepted"] is False
+    assert "control failed" in reply["reason"]
+
+
+async def test_infinite_grade_is_bad_parameters():
+    # json.loads accepts the Infinity literal; must not escape as OverflowError.
+    from test_client_gating import _client
+    real = _client()
+    real._client = type("C", (), {"is_connected": True})()
+    reply = await _handle(real, '{"cmd": "set_mode_sim", "grade": Infinity}',
+                          allow_control=True)
     assert reply["accepted"] is False
     assert "bad parameters" in reply["reason"]

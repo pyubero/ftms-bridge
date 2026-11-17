@@ -12,8 +12,9 @@ Subcommands:
     python -m ftmsbridge session --mode erg --value 120
 
 Safety is unchanged from the per-milestone tools: control is opt-in on `serve`
-(--allow-control), `set-mode` is a dry run without --execute, device selection
-refuses to auto-pick among multiple trainers, and every path releases the device.
+(--allow-control), `set-mode` is a dry run without --execute, multiple trainers
+prompt on a TTY (else auto-pick strongest RSSI, logged), and every path releases
+the device.
 """
 from __future__ import annotations
 

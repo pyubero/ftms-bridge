@@ -1,7 +1,7 @@
 """BLE discovery + safe release — the device-plumbing every entry point shares.
 
 Selection is device-agnostic: a device qualifies by advertising the standard FTMS
-service (0x1826), never by name or model. `_safe_disconnect` guarantees the
+service (0x1826), never by name or model. `safe_disconnect` guarantees the
 (often single-channel) trainer is released on every exit path.
 
 Before M0.8 these helpers lived in `main.py` and were imported as
@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import logging
 import sys
+import threading
 import time
 
 from bleak import BleakScanner
@@ -140,6 +141,31 @@ def _choose_by_rssi(
     return chosen
 
 
+async def _input_async(prompt: str) -> str:
+    """input() off the event loop in a daemon thread (EOF → "").
+
+    Not run_in_executor: a cancelled await there leaves the executor thread
+    blocked in input(), and asyncio.run's executor shutdown waits on it — so
+    Ctrl-C at the menu would hang until Enter. A daemon thread dies with us."""
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future[str] = loop.create_future()
+
+    def deliver(value: str) -> None:
+        if not fut.done():
+            fut.set_result(value)
+
+    def read() -> None:
+        try:
+            value = input(prompt)
+        except EOFError:
+            value = ""
+        with contextlib.suppress(RuntimeError):  # loop already closed
+            loop.call_soon_threadsafe(deliver, value)
+
+    threading.Thread(target=read, daemon=True).start()
+    return await fut
+
+
 async def _choose_interactively(
     devices: list[tuple[BLEDevice, AdvertisementData]],
 ) -> tuple[BLEDevice, AdvertisementData]:
@@ -154,14 +180,8 @@ async def _choose_interactively(
         rssi_txt = f"RSSI {rssi} dBm" if rssi is not None else "RSSI n/a"
         print(f"  [{i}] {dev.name or '<unknown>':<24} {dev.address}  {rssi_txt}")
 
-    loop = asyncio.get_running_loop()
     while True:
-        try:
-            raw = await loop.run_in_executor(
-                None, input, f"Enter 1-{len(devices)} (blank to cancel): ")
-        except EOFError:
-            raw = ""
-        raw = raw.strip()
+        raw = (await _input_async(f"Enter 1-{len(devices)} (blank to cancel): ")).strip()
         if not raw:
             raise DeviceSelectionError(2, "No device selected.")
         if raw.isdigit() and 1 <= int(raw) <= len(devices):
@@ -218,8 +238,8 @@ async def select_single_device(
 ) -> tuple[BLEDevice, AdvertisementData]:
     """Scan, narrow, and resolve to exactly one device or raise.
 
-    Shared by every entry point so the refuse-if-ambiguous safety rule lives in
-    one place instead of four copy-pasted blocks.
+    Shared by every entry point so the selection rule (prompt on a TTY, else
+    auto-pick strongest RSSI, logged) lives in one place.
 
     Retries the scan for up to `config.acquire_timeout` while nothing is found. A
     device already advertising is found on the first scan and returned at once (no
@@ -248,20 +268,25 @@ async def select_single_device(
         log.info("Target not found; freeing any stale BLE link and re-scanning…")
 
 
-async def safe_disconnect(machine) -> None:
+async def safe_disconnect(machine, config: BridgeConfig = DEFAULT_CONFIG) -> None:
     """Release the trainer on every exit path.
 
     Bounded and error-tolerant so cleanup can neither hang nor mask the original
     cause. Duck-typed: accepts anything with `is_connected`, `disconnect()`, and
     `address` — our `FtmsClient` and the raw bleak client the dev helpers use.
+
+    Always calls `disconnect()`, even when not connected: a client mid-reconnect
+    is "not connected" but still has a reconnect task that must be stopped, or it
+    can re-grab the trainer during shutdown.
     """
-    if not machine.is_connected:
-        return
+    was_connected = machine.is_connected
     try:
+        # 2x: FtmsClient.disconnect() makes two waits of disconnect_timeout each.
         await asyncio.wait_for(
-            machine.disconnect(), DEFAULT_CONFIG.disconnect_timeout
+            machine.disconnect(), 2 * config.disconnect_timeout
         )
-        log.info("Disconnected from %s.", machine.address)
+        if was_connected:
+            log.info("Disconnected from %s.", machine.address)
     except asyncio.CancelledError:
         log.warning("Disconnect interrupted; the next run clears stale links "
                     "before connecting.")

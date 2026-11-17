@@ -7,7 +7,7 @@ parser crashes on this device's proprietary packet). This module ties together:
 - connection (bleak + bleak-retry-connector, with stale-link cleanup),
 - capability discovery read straight from the Fitness Machine Feature / range
   characteristics (so control is gated on what the device actually supports),
-- telemetry via `ftms_ibd.parse_indoor_bike_data`,
+- telemetry via `ibd.parse_indoor_bike_data`,
 - the mutually-exclusive mode model (ERG / RESISTANCE / SIM; docs/phase-1-specs.md §3) over the
   control point, with Request-Control, range gating, and acknowledgement.
 
@@ -153,6 +153,9 @@ class FtmsClient:
         self._caps_read = False
         self._telemetry_cb: Callable[[dict], None] | None = None
         self._last_command: tuple[ControlMode, bytes] | None = None
+        # Serializes control-point exchanges (WS commands vs reconnect restore):
+        # pending responses are keyed by opcode, so two in flight would collide.
+        self._control_lock = asyncio.Lock()
 
         self.current_mode = ControlMode.NONE
         self.supports_erg = False
@@ -252,7 +255,7 @@ class FtmsClient:
             self._loop.call_soon_threadsafe(self._launch_reconnect)
 
     def _launch_reconnect(self) -> None:
-        if self._intentional:
+        if self._intentional or not self._auto_reconnect:
             return
         if self._reconnect_task is None or self._reconnect_task.done():
             assert self._loop is not None
@@ -280,8 +283,7 @@ class FtmsClient:
             delay = (self._cfg.reconnect_fast_delay
                      if attempt <= self._cfg.reconnect_fast_attempts
                      else self._cfg.reconnect_slow_delay)
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.sleep(delay)
+            await asyncio.sleep(delay)
 
     async def _restore_session(self) -> None:
         # A fresh connection has no control grant; re-assert control and re-apply
@@ -333,6 +335,8 @@ class FtmsClient:
     async def _read_range(self, uuid: str, resolution: float) -> SettingRange:
         assert self._client is not None
         data = await self._client.read_gatt_char(uuid)  # 3 x sint16 LE
+        if len(data) < 6:
+            raise ValueError(f"range characteristic {uuid} too short: {bytes(data).hex()}")
         vals = [
             int.from_bytes(data[i:i + 2], "little", signed=True) * resolution
             for i in (0, 2, 4)
@@ -417,6 +421,10 @@ class FtmsClient:
         return result
 
     async def _apply(self, mode: ControlMode, command: bytes) -> ModeResult:
+        async with self._control_lock:
+            return await self._apply_locked(mode, command)
+
+    async def _apply_locked(self, mode: ControlMode, command: bytes) -> ModeResult:
         control = await self._ensure_control()
         if control != ctl.ResultCode.SUCCESS:
             return ModeResult(False, mode,

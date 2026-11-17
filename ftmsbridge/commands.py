@@ -8,7 +8,6 @@ dispatch are shared via `discovery` / `cli`.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 
@@ -80,7 +79,7 @@ async def run_discover(config: BridgeConfig, address: str | None,
         device_info = await client.read_device_info()
         print(format_capabilities(dev, adv, client, device_info))
     finally:
-        await safe_disconnect(client)
+        await safe_disconnect(client, config)
     return 0
 
 
@@ -134,11 +133,10 @@ async def run_set_mode(config: BridgeConfig, mode: ControlMode, params: dict, *,
             print(f"\nObserving telemetry for {observe:.0f}s (pedal to see the effect)…")
             await client.start_telemetry(
                 _telemetry_printer(time.monotonic(), indent="  ", width=5))
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.sleep(observe)
+            await asyncio.sleep(observe)
             await client.stop_telemetry()
     finally:
-        await safe_disconnect(client)
+        await safe_disconnect(client, config)
     return 0
 
 
@@ -179,9 +177,8 @@ async def run_session(config: BridgeConfig, mode_name: str | None, value: float,
 
         await client.start_telemetry(_telemetry_printer(time.monotonic()))
         log.info("Streaming telemetry. Drop the trainer to test reconnect; Ctrl-C to stop.")
-        with contextlib.suppress(asyncio.CancelledError):
-            while True:
-                await asyncio.sleep(3600)
+        while True:  # until Ctrl-C; guard() maps the cancellation to exit 130
+            await asyncio.sleep(3600)
     finally:
-        await safe_disconnect(client)
+        await safe_disconnect(client, config)
     return 0

@@ -6,7 +6,10 @@ range. Those reject paths return without touching the (absent) BLE client, so we
 can test them on a real FtmsClient with no connection — if the gate leaked, the
 call would raise trying to do I/O instead of returning a clean rejection.
 """
+import asyncio
 from dataclasses import replace
+
+import pytest
 
 from ftmsbridge import control as ctl
 from ftmsbridge.client import (ControlMode, FtmsClient, SettingRange,
@@ -86,3 +89,52 @@ def test_config_threads_into_client():
     assert c._stale_timeout == 5.0
     assert c._cfg.control_timeout == 9.0
     assert c._cfg.reconnect_fast_attempts == 3
+
+
+async def test_watchdog_reconnect_respects_auto_reconnect_false():
+    c = FtmsClient(_Dev(), None, auto_reconnect=False)
+    c._loop = asyncio.get_running_loop()
+    c._launch_reconnect()
+    assert c._reconnect_task is None
+
+
+async def test_short_range_read_raises():
+    c = FtmsClient(_Dev(), None)
+
+    class _Short:
+        async def read_gatt_char(self, _uuid):
+            return bytearray(b"\x00\x00\x58\x02")  # 4 bytes, need 6
+    c._client = _Short()
+    with pytest.raises(ValueError, match="too short"):
+        await c._read_range("00002ad8-0000-1000-8000-00805f9b34fb", 1.0)
+
+
+async def test_reconnect_loop_honours_cancellation_during_sleep(monkeypatch):
+    """Cancelling the reconnect task while it sleeps must stop it (C1)."""
+    from ftmsbridge import client as client_mod
+
+    async def not_found(*_a, **_k):
+        return None
+    monkeypatch.setattr(client_mod.BleakScanner, "find_device_by_address", not_found)
+    c = FtmsClient(_Dev(), None, config=replace(DEFAULT_CONFIG, reconnect_fast_delay=60))
+    task = asyncio.create_task(c._reconnect_loop())
+    await asyncio.sleep(0.05)  # now parked in the 60 s sleep
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=1)  # bounded: a regression must fail, not hang
+    assert task in done and task.cancelled()
+
+
+async def test_apply_serializes_control_exchanges():
+    c = _client()
+    active = peak = 0
+
+    async def fake_locked(mode, _cmd):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return None
+    c._apply_locked = fake_locked
+    await asyncio.gather(c._apply(ControlMode.ERG, b"\x05"), c._apply(ControlMode.ERG, b"\x05"))
+    assert peak == 1

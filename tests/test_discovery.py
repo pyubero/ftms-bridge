@@ -222,3 +222,22 @@ async def test_force_release_is_best_effort(monkeypatch):
     monkeypatch.setattr(discovery, "close_stale_connections_by_address", boom_close)
     monkeypatch.setattr(discovery.asyncio, "create_subprocess_exec", boom_exec)
     await discovery._force_release_stale_link("AA:11")  # must not raise
+
+
+async def test_safe_disconnect_stops_reconnect_when_not_connected():
+    """Mid-reconnect the client is 'not connected' but its reconnect task must
+    still be cancelled, or it can re-grab the trainer during shutdown (C1)."""
+    import asyncio
+
+    from ftmsbridge.client import FtmsClient
+
+    class _Dev:
+        address = "AA:BB"
+        name = "fake"
+    c = FtmsClient(_Dev(), None)
+    task = asyncio.create_task(asyncio.sleep(3600))
+    c._reconnect_task = task
+    assert not c.is_connected
+    await discovery.safe_disconnect(c)
+    assert task.cancelled()
+    assert c._intentional
