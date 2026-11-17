@@ -284,6 +284,21 @@ stdout); scan/select + signal-guard + mode-dispatch deduped into
 `python helpers/<tool>.py`. `record_ibd.py` has a `sys.path` bootstrap (imports the
 package) and `accept_m07.py` launches the serve subprocess with `cwd`=repo root, so
 both work from any CWD. Sample capture: `helpers/samples/`.
+
+*Why they exist (history).* Each was built to prove one milestone and stayed outside
+the package at the M0.8 refactor, because none of them is part of the bridge itself:
+- `record_ibd.py` + `samples/` come from **M0.3**. pyftms crashed on the D100's
+  telemetry, so we needed the raw packets: the recorder bypasses the bridge, reads
+  Indoor Bike Data with bleak directly, and saves each packet to `.jsonl`. That
+  capture is how we found the 10 proprietary trailing bytes (§5), which drove the
+  in-house parser. Use it again only if a new trainer sends packets the parser misreads.
+- `ws_probe.py` comes from **M0.6**. Its *done when* needed "a plain WebSocket
+  client" to receive telemetry and send `set_mode_*` before Godot existed. It is
+  still the quickest way to poke at `serve` without Godot.
+- `accept_m07.py` comes from **M0.7**. Running the server and probe by hand could not
+  reliably reproduce the kill/restart scenario, so acceptance became one scripted run
+  (decision in §10). It is the only check that exercises real BLE; rerun it after
+  changing the reconnect, release or selection code.
 - `helpers/record_ibd.py` = bleak-direct recorder that streams live samples + writes
   `ibd-<epoch>.jsonl`. Run: `python helpers/record_ibd.py --duration 30` while pedalling.
 - `helpers/ws_probe.py` = plain WS client for testing. Run:
