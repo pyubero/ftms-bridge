@@ -1,7 +1,10 @@
 ; Engine configuration file.
-; Godot 4.7 project — Phase 1 FTMS prototype (see ../MILESTONES.md, ../docs/phase-1-specs.md).
-; The main scene is referenced by path (not uid) so the project opens cleanly
-; even before Godot regenerates its .godot/ cache.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
