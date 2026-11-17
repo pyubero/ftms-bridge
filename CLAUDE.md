@@ -20,6 +20,7 @@
 - `--verbose` shows wire traffic via the `ftmsbridge.wire` logger (BLE control-point + telemetry + WS frames at DEBUG); root stays INFO so bleak/asyncio stay quiet. `connect`-frame capabilities include `gradient_range` (inclination range `0x2AD5`, often `null`).
 - Run tests via `conda run -n ftms-bridge python -m pytest` (base conda python is 3.14 without deps → collection errors).
 - Phase 1 & 2 (`godot/`): GDScript client is code-complete (FTMSDevice/CyclingInput/BikeController + Phase 2 DebugKeyboardInput/InputRouter + `main.tscn` harness); all M1.x/M2.x are 🔧 not ✅ — this box has no Godot/Bluetooth, so every *done when* awaits the manual runbook in `godot/README.md` (now written; covers both phases). Demo keys: `1`/`2` pick source, `↑↓←→` drive the keyboard source, `E/R/S/X` control. Implementation reference archives: [`docs/phase-1-specs.md`](docs/phase-1-specs.md), [`docs/phase-2-specs.md`](docs/phase-2-specs.md).
+- Godot: the trainer-link var is `FTMSDevice.trainer_connected` (`is_connected` shadows `Object.is_connected()` → GDScript parse error). The bridge always greets a WS joiner with `connect` (caps + `mode`), followed by `disconnect` if the trainer is down at that moment.
 - Godot client caps parse all 6 keys `capabilities_dict` sends; the incline range's wire key is `gradient_range` but the GDScript var is `incline_range` (`docs/phase-1-specs.md` §3). `CyclingInput` is deliberately power/cadence/timestamp/source only (`docs/phase-1-specs.md` §4) — HR/speed are telemetry on `FTMSDevice`, not in the snapshot.
 
 ## Architecture Decisions

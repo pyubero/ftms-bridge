@@ -30,7 +30,9 @@ func _ready() -> void:
 	device.on_connect.connect(_on_connect)
 	device.on_disconnect.connect(func(reason): _log("disconnect: " + reason))
 	device.on_reconnecting.connect(func(attempt): _log("reconnecting #%d" % attempt))
-	device.on_reconnected.connect(func(): _log("reconnected"))
+	device.on_reconnected.connect(func():
+		_show_caps()  # a restarted bridge may report different capabilities
+		_log("reconnected"))
 	device.on_control_accepted.connect(func(mode): _log("control accepted: " + MODE_NAMES[mode]))
 	device.on_control_rejected.connect(func(mode, reason):
 		_log("control REJECTED %s: %s" % [MODE_NAMES[mode], reason]))
@@ -39,7 +41,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	conn_label.text = "trainer: %s" % ("connected" if device.is_connected else "disconnected")
+	conn_label.text = "trainer: %s" % ("connected" if device.trainer_connected else "disconnected")
 	var age := (Time.get_ticks_msec() / 1000.0) - device.last_update_time
 	telemetry_label.text = "power %d W   cadence %.0f rpm   speed %.1f km/h   HR %d   (sample %.1fs ago)" % [
 		device.power, device.cadence, device.speed, device.heart_rate, age]
@@ -54,11 +56,15 @@ func _process(_delta: float) -> void:
 
 
 func _on_connect() -> void:
+	_show_caps()
+	_log("connected")
+
+
+func _show_caps() -> void:
 	caps_label.text = "capabilities: ERG=%s (%s)  RESISTANCE=%s (%s)  SIM=%s (%s)" % [
 		device.supports_target_power, _fmt_range(device.power_range),
 		device.supports_target_resistance, _fmt_range(device.resistance_range),
 		device.supports_target_gradient, _fmt_range(device.incline_range)]
-	_log("connected")
 
 
 func _unhandled_input(event: InputEvent) -> void:

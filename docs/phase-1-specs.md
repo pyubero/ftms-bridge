@@ -75,8 +75,10 @@ bridge sends.
 `set_mode_erg(watts)`, `set_mode_resistance(level)`,
 `set_mode_sim(grade, wind=0, crr=0, cw=0)`. Each sends one JSON command; the bridge
 gates it against discovered capability + range before any BLE bytes are written.
-`current_mode` reflects the last mode the bridge accepted (or restored after a
-reconnect via the `mode_restored` frame).
+`current_mode` reflects the last mode the bridge accepted, the `mode` key of each
+`connect` frame (so it is right after a WS rejoin or bridge restart), and
+`mode_restored` (a failed restore → `NONE`). Trainer link state is
+`trainer_connected` — not `is_connected`, which would shadow `Object.is_connected()`.
 
 **Signals:** `on_connect`, `on_disconnect(reason)`, `on_reconnecting(attempt)`,
 `on_reconnected`, `on_telemetry_updated`, `on_control_accepted(mode)`,
@@ -139,7 +141,9 @@ Two independent connection layers converge on the same signals:
 - **Bridge ↔ Godot (WebSocket):** if the bridge *process* dies, the socket closes;
   `FTMSDevice` auto-redials on a fixed cadence (`reconnect_interval`), tracking
   `_link_down` / `_connected_once` / `_ws_attempt` so the first dial is silent and
-  only a real prior connection emits `on_disconnect`.
+  only a real prior connection emits `on_disconnect`. `_link_down` clears when the
+  socket reaches `STATE_OPEN` (not on a `connect` frame), so joining while the
+  trainer is down can't leave it stuck.
 
 Timestamps use **engine time** (`Time.get_ticks_msec()`), not the bridge clock, so
 staleness is measured on Godot's own timeline.

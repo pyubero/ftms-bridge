@@ -19,7 +19,7 @@ Safety:
   and the device is released on exit.
 
 Wire format (docs/phase-0-specs.md §3). Bridge → client:
-    {"type":"connect","capabilities":{...}}
+    {"type":"connect","capabilities":{...},"mode":"none"}   (+ disconnect if the trainer is down)
     {"type":"telemetry","power":210,"cadence":null,"speed":31.2,"heart_rate":null,"timestamp":1234.56}
     {"type":"disconnect","reason":"..."}   {"type":"reconnecting","attempt":2}
     {"type":"reconnected","attempt":2}     {"type":"mode_restored","mode":"erg","accepted":true}
@@ -79,7 +79,10 @@ def capabilities_dict(client: FtmsClient) -> dict:
 
 
 def connect_frame(client: FtmsClient) -> dict:
-    return {"type": "connect", "capabilities": capabilities_dict(client)}
+    # `mode` lets a (re)joining client learn the active mode: still set after a WS
+    # blip, "none" after a bridge restart.
+    return {"type": "connect", "capabilities": capabilities_dict(client),
+            "mode": client.current_mode.value}
 
 
 def telemetry_frame(sample: dict, timestamp: float) -> dict:
@@ -225,12 +228,17 @@ async def serve(client: FtmsClient, broadcaster: Broadcaster, *,
     async def handler(ws) -> None:
         broadcaster.clients.add(ws)
         try:
-            # Greet a (re)joining client with current capabilities so late
-            # joiners don't have to wait for the next connect event.
-            if client.is_connected:
-                greeting = json.dumps(connect_frame(client))
-                wire.debug("WS → %s", greeting)
-                await ws.send(greeting)
+            # Always greet a (re)joining client with capabilities + mode (read at
+            # the initial connect, before serve() starts). If the trainer is down
+            # right now, say so at once, so a mid-reconnect joiner still has caps
+            # and the right state when the later `reconnected` arrives.
+            greetings = [connect_frame(client)]
+            if not client.is_connected:
+                greetings.append({"type": "disconnect", "reason": "trainer reconnecting"})
+            for frame in greetings:
+                text = json.dumps(frame)
+                wire.debug("WS → %s", text)
+                await ws.send(text)
             async for message in ws:
                 wire.debug("WS ← %s", message)
                 reply = await handle_command(

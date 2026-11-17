@@ -84,7 +84,8 @@ with Godot over a localhost WebSocket using Godot 4's built-in `WebSocketPeer`
     "power_range": [50, 600, 1], 
     "resistance_range": [0, 10, 1], 
     "gradient_range": null
-  }
+  },
+  "mode": "none"
 }
 {"type": "disconnect", "reason": "..."}
 {"type": "reconnecting", "attempt": 2}
@@ -103,9 +104,13 @@ with Godot over a localhost WebSocket using Godot 4's built-in `WebSocketPeer`
 Missing telemetry fields are sent as **`null`** (the key is never omitted), so
 consumers always see a stable key set (`power`/`cadence`/`speed`/`heart_rate`).
 
-- **`connect`** is sent to each client on WebSocket join — capabilities are
-  delivered once, at join; a later drop/recovery emits `reconnecting` →
-  `reconnected` (or `reconnect_error` per failed attempt), not a fresh `connect`.
+- **`connect`** is sent to each client on WebSocket join, always — capabilities
+  plus `mode` (the bridge's active mode: `none`/`erg`/`resistance`/`sim`; still set
+  after a WS blip, `none` after a bridge restart). If the trainer is down at that
+  moment, it is followed immediately by `{"type":"disconnect","reason":"trainer
+  reconnecting"}`, so a mid-reconnect joiner still has capabilities. A later
+  drop/recovery emits `reconnecting` → `reconnected` (or `reconnect_error` per
+  failed attempt), not a fresh `connect`.
 - **`control_result.result_code`** is the FTMS control-point result code
   (1 = success, 2 = not-supported, 3 = invalid-param, 4 = failed,
   5 = not-permitted), or `null` when there is no device result code: the bridge

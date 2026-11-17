@@ -4,6 +4,7 @@ Covers the WS path end-to-end (connect greeting, telemetry + event fan-out,
 control opt-in gating, malformed input) with a fake FTMS client over an actual
 localhost socket — no BLE, no hardware.
 """
+import asyncio
 import json
 
 import pytest
@@ -19,6 +20,7 @@ async def test_connect_frame_carries_capabilities():
             frame = await recv_until(ws, "connect")
             assert frame["capabilities"]["supports_target_power"] is True
             assert frame["capabilities"]["power_range"] == [50, 600, 1]
+            assert frame["mode"] == "none"
 
 
 async def test_telemetry_fans_out_with_null_normalization():
@@ -91,3 +93,17 @@ async def test_browser_origin_is_rejected():
                 pass
         async with websockets.connect(url) as ws:  # no Origin (Godot) still works
             await recv_until(ws, "connect")
+
+
+async def test_joiner_mid_reconnect_gets_caps_then_disconnect():
+    """Joining while the trainer is down: still greeted with capabilities, then
+    told the trainer is down, so the later `reconnected` maps cleanly."""
+    fake = FakeFtmsClient()
+    async with running_bridge(fake, allow_control=False) as url:
+        fake.is_connected = False  # trainer dropped; bridge is reconnecting
+        async with websockets.connect(url) as ws:
+            first = json.loads(await asyncio.wait_for(ws.recv(), 2))
+            second = json.loads(await asyncio.wait_for(ws.recv(), 2))
+            assert first["type"] == "connect"
+            assert first["capabilities"]["supports_target_power"] is True
+            assert second == {"type": "disconnect", "reason": "trainer reconnecting"}

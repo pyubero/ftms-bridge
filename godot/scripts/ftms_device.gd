@@ -50,8 +50,9 @@ var incline_range: Vector2 = Vector2.ZERO     ## (min, max) incline %; ZERO if n
 
 ## Reflects the last mode successfully set (or restored after a reconnect).
 var current_mode: int = ControlMode.NONE
-## True while the bridge reports a live trainer connection.
-var is_connected: bool = false
+## True while the bridge reports a live trainer connection. (Not `is_connected`:
+## that name is Object.is_connected(), and GDScript rejects shadowing it.)
+var trainer_connected: bool = false
 
 # ── Signals (docs/phase-1-specs.md §3) ──
 signal on_connect()
@@ -81,6 +82,11 @@ func _process(delta: float) -> void:
 	_socket.poll()
 	match _socket.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
+			if _link_down:
+				# Socket is back: the WS-down episode is over, whatever frames follow
+				# (the bridge greets with connect, plus disconnect if the trainer is down).
+				_link_down = false
+				_ws_attempt = 0
 			_drain_packets()
 		WebSocketPeer.STATE_CLOSING:
 			pass  # keep polling until the close completes
@@ -127,7 +133,7 @@ func _dial() -> void:
 func _handle_closed(delta: float) -> void:
 	if not _link_down:
 		_link_down = true
-		is_connected = false
+		trainer_connected = false
 		_ws_attempt = 0
 		_reconnect_countdown = reconnect_interval
 		if _connected_once:
@@ -157,8 +163,10 @@ func _dispatch(frame: Dictionary) -> void:
 	match frame.get("type", ""):
 		"connect":
 			_apply_capabilities(frame.get("capabilities", {}))
-			is_connected = true
-			_link_down = false
+			# The bridge's mode on join: still active after a WS blip, NONE after a
+			# bridge restart.
+			current_mode = _mode_from(frame.get("mode", ""))
+			trainer_connected = true
 			if _connected_once:
 				on_reconnected.emit()
 			else:
@@ -167,16 +175,19 @@ func _dispatch(frame: Dictionary) -> void:
 		"telemetry":
 			_apply_telemetry(frame)
 		"disconnect":
-			is_connected = false
+			trainer_connected = false
 			on_disconnect.emit(str(frame.get("reason", "")))
 		"reconnecting":
 			on_reconnecting.emit(int(frame.get("attempt", 0)))
 		"reconnected":
-			is_connected = true
+			trainer_connected = true
 			on_reconnected.emit()
 		"mode_restored":
+			# A failed restore leaves the trainer uncontrolled, not in the old mode.
 			if bool(frame.get("accepted", false)):
 				current_mode = _mode_from(frame.get("mode", ""))
+			else:
+				current_mode = ControlMode.NONE
 		"control_result":
 			var mode := _mode_from(frame.get("mode", ""))
 			if bool(frame.get("accepted", false)):
