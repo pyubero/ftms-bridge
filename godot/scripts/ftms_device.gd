@@ -44,9 +44,9 @@ var last_update_time: float = 0.0
 var supports_target_power: bool = false
 var supports_target_resistance: bool = false
 var supports_target_gradient: bool = false
-var power_range: Vector2 = Vector2.ZERO       ## (min, max) watts; ZERO if unsupported
-var resistance_range: Vector2 = Vector2.ZERO  ## (min, max) level; ZERO if unsupported
-var incline_range: Vector2 = Vector2.ZERO     ## (min, max) grade %; ZERO if unsupported
+var power_range: Vector2 = Vector2.ZERO       ## (min, max) watts; ZERO if not reported
+var resistance_range: Vector2 = Vector2.ZERO  ## (min, max) level; ZERO if not reported
+var incline_range: Vector2 = Vector2.ZERO     ## (min, max) incline %; ZERO if not reported (optional even with SIM)
 
 ## Reflects the last mode successfully set (or restored after a reconnect).
 var current_mode: int = ControlMode.NONE
@@ -194,9 +194,9 @@ func _apply_capabilities(caps: Dictionary) -> void:
 	supports_target_gradient = bool(caps.get("supports_target_gradient", false))
 	power_range = _range_to_vector2(caps.get("power_range"))
 	resistance_range = _range_to_vector2(caps.get("resistance_range"))
-	# Bridge sends the incline range under the wire key "gradient_range" (same
-	# characteristic as the supports_target_gradient flag); the API names it
-	# incline_range here.
+	# Bridge sends the incline range under the wire key "gradient_range"; the API
+	# names it incline_range here. It is the optional Supported Inclination Range
+	# (0x2AD5), NOT the SIM flag (Feature bit 13 -> supports_target_gradient).
 	incline_range = _range_to_vector2(caps.get("gradient_range"))
 
 

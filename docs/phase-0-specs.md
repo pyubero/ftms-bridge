@@ -24,8 +24,8 @@ fields at runtime from the device's own FTMS characteristics — never hardcode
 assumptions from the D100 (or any model). The **Van Rysel D100** is only our
 development device; it is single-channel BLE, so only one app can hold the trainer
 at a time — Zwift (or any other client) must be disconnected first (matters for
-M0.4, M0.7, and any live control run). Reported as `VANRYSEL-HT-6849`, Decathlon,
-MAC `94:05:BB:04:49:68`.
+M0.4, M0.7, and any live control run). Reported as `VANRYSEL-HT-6849`, Decathlon
+(MAC elided; examples use `AA:BB:CC:DD:EE:FF`).
 
 ---
 
@@ -108,9 +108,13 @@ consumers always see a stable key set (`power`/`cadence`/`speed`/`heart_rate`).
   `reconnected` (or `reconnect_error` per failed attempt), not a fresh `connect`.
 - **`control_result.result_code`** is the FTMS control-point result code
   (1 = success, 2 = not-supported, 3 = invalid-param, 4 = failed,
-  5 = not-permitted), or `null` when the command was refused before any bytes
-  reached the wire; `reason` is a human-readable explanation. **`error`** is
-  returned for a malformed/unknown command.
+  5 = not-permitted), or `null` when there is no device result code: the bridge
+  refused the command (`control disabled …`, `not connected to the trainer
+  (reconnecting?)`, `bad parameters: …`) or the exchange failed (`control
+  failed: …`, e.g. no acknowledgement within `control_timeout` — bytes may already
+  have been written). `reason` is a human-readable explanation. A failing command
+  always yields an `accepted: false` frame; it never drops the socket. **`error`**
+  is returned for a malformed/unknown command.
 - **`set_mode_sim`** `wind`/`crr`/`cw` are optional (default `0.0`). Control
   commands are only accepted when the server runs with `--allow-control`;
   otherwise every command comes back as `control_result` with `accepted: false`.
@@ -126,8 +130,9 @@ consumers always see a stable key set (`power`/`cadence`/`speed`/`heart_rate`).
   path. The bridge instead reads the Feature/Range characteristics over GATT
   directly, parses Indoor Bike Data with its own tolerant parser (`ftmsbridge/ibd.py`),
   and hand-rolls the control point (`ftmsbridge/control.py`, byte-verified against
-  `pyftms`). `pyftms` is retained **only** for the `discover` diagnostic's capability
-  formatting — not used at runtime.
+  `pyftms`). *Superseded 2026-09-15:* `pyftms` was then **removed entirely** —
+  `discover` now builds its output from `FtmsClient`'s own GATT reads +
+  `discovery.fitness_machine_type` (advertisement) + `client.read_device_info` (DIS).
 - **Bridge transport:** Python `websockets` package.
 - **Godot side:** built-in `WebSocketPeer`, no third-party addon.
 
@@ -137,8 +142,9 @@ pyftms NOT used at runtime — pyftms can't own the single shared connection wit
 crashing on the D100's proprietary telemetry tail. Overrides the original design's
 pyftms choice (§4 above).
 
-**Gotcha:** pyftms 0.2.20 imports `typing.override`, so it needs Python **3.12**
-despite declaring `>=3.11`; env and CI are pinned to 3.12.
+**Python version:** env and CI are pinned to **3.12**. Originally forced by pyftms
+0.2.20 (imports `typing.override`); with pyftms gone 3.12 is kept only for
+release/CI parity (3.11 would now work).
 
 ---
 
@@ -149,7 +155,7 @@ despite declaring `>=3.11`; env and CI are pinned to 3.12.
   as `leftover_hex` instead of asserting.
 - **pyftms telemetry is UNUSABLE for the D100** (asserts on the proprietary tail).
   Bridge telemetry must not rely on pyftms's IBD subscription — use `ftmsbridge/ibd.py`.
-  Capability discovery + control-point encoding via pyftms are unaffected.
+  (pyftms has since been removed entirely — see §4.)
 - **D100 IBD packet (reference; DO NOT hardcode — parser stays generic):** 16 bytes,
   `flags=0x0040` = speed[2-3]×0.01 km/h + power[4-5] W (both standard FTMS); trailing
   10 bytes proprietary (Zwift Ed.): [6-7]≈1.355×speed (redundant), [8-15] constants.
@@ -159,9 +165,11 @@ despite declaring `>=3.11`; env and CI are pinned to 3.12.
   Range characteristics, printing capability flags + ranges (target power / resistance
   / gradient), assumed-false until reported. Live example (D100): ERG 50–600 W,
   RESISTANCE 0–10, SIM (grade).
-- **pyftms SIM quirk:** SIM/gradient support surfaces as component settings (`grade`,
-  `wind_speed`, `rolling_resistance`, `wind_resistance`) in `supported_settings`, not
-  a literal `indoor_bike_simulation` key — detect SIM via `grade`.
+- **SIM detection:** read in-house from the Fitness Machine Feature characteristic's
+  Indoor Bike Simulation target-setting bit (bit 13, `client._SETTING_BIKE_SIMULATION`).
+  The Supported Inclination Range (`0x2AD5`) is optional even when SIM is supported,
+  so `gradient_range` may be `null`. *(Historical: pyftms surfaced SIM as component
+  settings — `grade`, `wind_speed`, … — not an `indoor_bike_simulation` key.)*
 
 ---
 
@@ -176,8 +184,13 @@ successfully set. Rejection surfaces as a signal/`control_result`, not a crash.
 **SAFETY invariants (do not weaken):**
 - The trainer is single-channel, so **always release it.** Every connected lifecycle
   must `safe_disconnect` (in `discovery.py`) in a `finally` (bounded by
-  `config.disconnect_timeout`); SIGINT/SIGTERM are turned into task cancellation so
-  cleanup still runs (`cli.guard`).
+  2× `config.disconnect_timeout`, since `FtmsClient.disconnect()` makes two bounded
+  waits); SIGINT/SIGTERM are turned into task cancellation so cleanup still runs
+  (`cli.guard`). `safe_disconnect` **always** calls `disconnect()`, even when not
+  connected: a client mid-reconnect is "not connected" but its reconnect task must
+  still be stopped, or it can re-grab the trainer during shutdown. Never re-add an
+  `is_connected` early return, and never swallow `CancelledError` in the reconnect
+  loop.
 - Multiple FTMS devices: `--address`/`--name` always win and never prompt; otherwise
   prompt on a TTY (`_choose_interactively`), and only when headless auto-pick the
   strongest RSSI (`_choose_by_rssi`, logged loudly). The chosen address is then reused
@@ -189,8 +202,12 @@ successfully set. Rejection surfaces as a signal/`control_result`, not a crash.
 - **Control is opt-in at the WS server:** telemetry-only by default; `set_mode_*`
   accepted only when the server is started with `--allow-control` (otherwise refused
   via a `control_result`, no bytes sent). Server binds **127.0.0.1 only** — real
-  hardware must not be network-reachable or driven by default. Client-side capability
-  + range gating stays on regardless.
+  hardware must not be network-reachable or driven by default — and refuses any
+  handshake carrying an `Origin` header (`origins=[None]`): browsers ignore CORS for
+  WebSockets, so otherwise any web page could reach the localhost bridge; Godot and
+  `ws_probe` send no Origin. Client-side capability + range gating stays on
+  regardless, and control-point exchanges are serialized inside `FtmsClient._apply`
+  (shared by WS commands and the post-reconnect mode restore).
 
 **M0.4 modules:** `ftmsbridge/control.py` = pure control-point encode/decode
 (byte-verified vs pyftms); `ftmsbridge/client.py` = owned-connection client (caps +
@@ -239,9 +256,10 @@ best-effort, bounded 8 s, no-ops if bluetoothctl absent), then re-scans and find
 freed device (~22 s recovery). Only fires AFTER a failed scan, so the normal path is
 untouched. `acquire_timeout`=45 s; `accept_m07` socket budget = `scan_timeout +
 BLE_CONNECT_MARGIN`(75) cover the retry + the D100's slow 14–17 s connect. Needs
-`bluez-utils` (bluetoothctl) as a Linux runtime dep. Decision 2026-09-15: clear stale
-links BEFORE the startup scan (when `--address` given) — found on the M0.7 Phase C
-SIGKILL restart.
+`bluez-utils` (bluetoothctl) as a Linux runtime dep. Decision 2026-09-15: when the
+startup scan comes up empty and `--address` is given, force-release the stale link,
+then re-scan (the normal path is untouched) — found on the M0.7 Phase C SIGKILL
+restart.
 
 **Dev-box gotcha:** this dev box has no running Bluetooth service (scan → DBus
 `ServiceUnknown`); real scan/connect must run on a BT-capable host with the trainer
@@ -258,7 +276,7 @@ package with one entry point — `python -m ftmsbridge <serve|discover|set-mode|
 Tunables live in `config.BridgeConfig` (frozen dataclass; defaults = the old
 constants) threaded into client+server; operational messages use `logging` (tool
 output — capability tables, telemetry lines, dry-run byte plans — stays on `print`/
-stdout); scan/select-refuse + signal-guard + mode-dispatch deduped into
+stdout); scan/select + signal-guard + mode-dispatch deduped into
 `discovery.py`/`cli.py`. No wire-protocol/safety-gate change.
 
 **Dev tools** (not in the package) live in `helpers/`:
@@ -290,24 +308,26 @@ device selection is by FTMS service UUID (`0x1826`), never name/model.
 (deps pinned in environment.yml). conda-from-source stays the dev path.
 
 **Packaging (M0.10):** portable single-file binaries via PyInstaller —
-`ftms-bridge.spec` (onefile console; `collect_submodules` bleak/bleak_retry_connector/
-pyftms + dbus_fast on Linux; no bundled data — CLI-flag configured) built from
+`ftms-bridge.spec` (onefile console; `collect_submodules` bleak/bleak_retry_connector
++ dbus_fast on Linux; no bundled data — CLI-flag configured) built from
 `pyinstaller_entry.py` (→ `ftmsbridge.__main__.main`). Build:
 `pip install pyinstaller && pyinstaller ftms-bridge.spec --clean --noconfirm` →
 `dist/ftms-bridge`. CI `.github/workflows/release.yml` = manual `workflow_dispatch`,
-matrix `ubuntu-22.04` (old glibc) + `windows-latest`, **Python 3.12** (pyftms needs
-`typing.override`), → GitHub Release. `.gitignore` un-ignores `ftms-bridge.spec`
+matrix `ubuntu-22.04` (old glibc) + `windows-latest`, **Python 3.12** (parity with
+`environment.yml`), → GitHub Release. `.gitignore` un-ignores `ftms-bridge.spec`
 (`!ftms-bridge.spec`). No autostart/service recipe (programmer's call). Mirrors the
 sister `click-bluetooth-bridge` project's proven strategy (programmer's steer).
 
 **Tests (M0.9):** `python -m pytest` (from repo root; bare `pytest` console script
-omits CWD → `ModuleNotFoundError: ftmsbridge`) — 59 tests at M0.9 (68 by M0.10), no
-hardware. Runner = pytest + pytest-asyncio (pinned in environment.yml; `pytest.ini`
+omits CWD → `ModuleNotFoundError: ftmsbridge`), no hardware; run it for the current
+count (historically 59 at M0.9, 68 at M0.10). Runner = pytest + pytest-asyncio (pinned in environment.yml; `pytest.ini`
 sets `asyncio_mode=auto`). Suite in `tests/` (unit per pure module + a real-`websockets`
 ↔ `serve()` integration test on an ephemeral port); shared fake client + WS harness in
 `tests/support.py` (imported as `import support`, works via pytest's default prepend
-import mode). Add tests here for any new pure logic. Not unit-tested (needs BLE, not
-pure): the FtmsClient connect/reconnect I/O paths and the `run_*` orchestration in
+import mode). Add tests here for any new pure logic. Reconnect-loop cancellation, the
+watchdog's `auto_reconnect` guard, control serialization and `safe_disconnect` on a
+mid-reconnect client are unit-tested; not unit-tested (needs BLE): the real
+connect/reconnect I/O against a device and the `run_*` orchestration in
 `commands.py`/`server.py` — thin wrappers over tested units.
 
 ---
@@ -390,7 +410,7 @@ one process. *Done when:* telemetry flows to a WS client, control commands round
 and the bridge survives both an unplugged trainer and a killed/restarted bridge process
 — all without Godot.
 — done 2026-09-15: `accept_m07.py` exited 0 (all phases) against the real trainer
-(VANRYSEL-HT-6849, 94:05:BB:04:49:68). A: connect+capabilities (ERG 50–600 W,
+(VANRYSEL-HT-6849). A: connect+capabilities (ERG 50–600 W,
 RESISTANCE 0–10, SIM), telemetry streamed, `set_mode_erg` → `control_result accepted`
 (code 1). B: power-off → `disconnect`/`reconnecting`, power-on → `reconnected`/
 `mode_restored`/telemetry resumed. C: clean SIGINT (exit 130 + restart streamed) *and*
@@ -475,7 +495,7 @@ BLE paths behave identically to source (this dev box has no BT). 68 tests still 
   held or connected to the wrong device.
 - 2026-09-10 — the live bridge owns its own bleak + bleak-retry-connector connection and
   speaks FTMS directly (our IBD parser + hand-rolled control point); pyftms NOT used at
-  runtime (kept only for the discovery tool) — pyftms can't own the single shared
+  runtime (kept only for the discovery tool; later removed entirely — see §4) — pyftms can't own the single shared
   connection without crashing on the D100's proprietary telemetry tail. Overrides the
   original design's pyftms choice.
 - 2026-09-10 — reconnect schedule = 30 attempts × 2s then 10s forever (never gives up
@@ -493,10 +513,11 @@ BLE paths behave identically to source (this dev box has no BT). 68 tests still 
   with one entry point, typed `BridgeConfig`, and `logging` — programmer chose the "full
   package" option over surgical dedupe. Root diagnostics stay outside the package.
   Defaults unchanged, so no behaviour/wire/safety change.
-- 2026-09-15 — clear stale BLE links by address BEFORE the startup scan
-  (`select_single_device`, when `--address` given) — after SIGKILL BlueZ keeps the ACL
-  link, the device stops advertising, so the scan finds nothing and the old post-scan
-  `close_stale_connections` never runs. Found on the M0.7 hardware run (Phase C SIGKILL).
+- 2026-09-15 — when the startup scan comes up empty and `--address` is given,
+  force-release the stale BLE link (`select_single_device` → `bluetoothctl disconnect`)
+  and re-scan — after SIGKILL BlueZ keeps the ACL link, the device stops advertising, so
+  the scan finds nothing and the old post-scan `close_stale_connections` never runs.
+  Found on the M0.7 hardware run (Phase C SIGKILL).
 - 2026-09-15 — on multiple FTMS devices, prompt to choose on a TTY and auto-pick
   strongest RSSI when headless (supersedes the 2026-09-10 hard refuse) — starting without
   a MAC was too unfriendly; `--address`/`--name` still override and reconnect reuses the
@@ -505,3 +526,9 @@ BLE paths behave identically to source (this dev box has no BT). 68 tests still 
   Windows), no Python/conda on target, built by a manual GitHub Actions release — mirrors
   the sister `click-bluetooth-bridge` project's proven strategy. No autostart/service
   recipe; conda-from-source stays the dev path.
+- 2026-11-17 — audit fixes: the WS server refuses any handshake with an `Origin` header
+  (`origins=[None]`) — browsers ignore CORS for WebSockets, so any web page could
+  otherwise drive the trainer via localhost; control-point serialization moved from a
+  server-side lock into `FtmsClient._apply` so the reconnect mode-restore and WS commands
+  can't collide; any control failure becomes an `accepted:false` frame; `safe_disconnect`
+  always calls `disconnect()` so a mid-reconnect client is stopped (see §3, §6).

@@ -62,10 +62,14 @@ that never reports cadence doesn't get zeroed every frame).
 
 **Capabilities (populated on the `connect` frame):**
 `supports_target_power/resistance/gradient:bool`; `power_range`,
-`resistance_range`, `incline_range` as `Vector2(min,max)` (`ZERO` if unsupported).
-The incline range's **wire key is `gradient_range`** (same characteristic as the
-SIM support flag); the GDScript var uses the API name `incline_range`. The
-client reads all six capability keys the bridge sends.
+`resistance_range`, `incline_range` as `Vector2(min,max)` (`ZERO` when the device
+reports no range). The incline range's **wire key is `gradient_range`**; the
+GDScript var uses the API name `incline_range`. It comes from the *optional*
+Supported Inclination Range characteristic (`0x2AD5`), which is **not** the SIM
+support flag (that is Feature bit 13 → `supports_target_gradient`) — a trainer can
+support SIM yet omit the range, so test SIM support with `supports_target_gradient`,
+never with `incline_range != ZERO`. The client reads all six capability keys the
+bridge sends.
 
 **Control API (mode model):** `enum ControlMode { NONE, ERG, RESISTANCE, SIM }`;
 `set_mode_erg(watts)`, `set_mode_resistance(level)`,
@@ -124,9 +128,10 @@ done by re-pointing `provider_path`; Phase 2's `InputRouter` exists for this rea
 
 `_process` polls the `WebSocketPeer`; on `STATE_OPEN` it drains packets and
 dispatches JSON text frames; on `STATE_CLOSED` it runs the reconnect countdown.
-`_dispatch` handles every frame the bridge emits: `connect` (capabilities → ready),
-`telemetry`, `disconnect`, `reconnecting`, `reconnected`, `mode_restored`,
-`control_result` (→ accepted/rejected signal), `error`.
+`_dispatch` handles `connect` (capabilities → ready), `telemetry`, `disconnect`,
+`reconnecting`, `reconnected`, `mode_restored`, `control_result` (→ accepted/rejected
+signal) and `error`. The bridge's `reconnect_error` frame (per-attempt failure
+detail) is intentionally ignored — `reconnecting` already signals the state.
 
 Two independent connection layers converge on the same signals:
 - **Trainer ↔ bridge (BLE):** the bridge owns reconnection and sends
