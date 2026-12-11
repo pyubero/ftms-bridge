@@ -18,6 +18,7 @@ async def test_connect_frame_carries_capabilities():
     async with running_bridge(fake, allow_control=False) as url:
         async with websockets.connect(url) as ws:
             frame = await recv_until(ws, "connect")
+            assert frame["name"] == "Fake Trainer"
             assert frame["capabilities"]["supports_target_power"] is True
             assert frame["capabilities"]["power_range"] == [50, 600, 1]
             assert frame["mode"] == "none"

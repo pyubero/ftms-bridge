@@ -80,8 +80,10 @@ def capabilities_dict(client: FtmsClient) -> dict:
 
 def connect_frame(client: FtmsClient) -> dict:
     # `mode` lets a (re)joining client learn the active mode: still set after a WS
-    # blip, "none" after a bridge restart.
-    return {"type": "connect", "capabilities": capabilities_dict(client),
+    # blip, "none" after a bridge restart. `name` is the trainer's advertised name
+    # (null when it has none), for display only.
+    return {"type": "connect", "name": client.name,
+            "capabilities": capabilities_dict(client),
             "mode": client.current_mode.value}
 
 

@@ -77,6 +77,7 @@ with Godot over a localhost WebSocket using Godot 4's built-in `WebSocketPeer`
 {"type": "telemetry", "power": 210, "cadence": null, "speed": 31.2, "heart_rate": null, "timestamp": 1234.56}
 {
   "type": "connect", 
+  "name": "Fake Trainer",
   "capabilities": {
     "supports_target_power": true, 
     "supports_target_resistance": true, 
@@ -106,7 +107,8 @@ consumers always see a stable key set (`power`/`cadence`/`speed`/`heart_rate`).
 
 - **`connect`** is sent to each client on WebSocket join, always — capabilities
   plus `mode` (the bridge's active mode: `none`/`erg`/`resistance`/`sim`; still set
-  after a WS blip, `none` after a bridge restart). If the trainer is down at that
+  after a WS blip, `none` after a bridge restart) and `name` (the trainer's
+  advertised Bluetooth name, `null` when it has none; for display only). If the trainer is down at that
   moment, it is followed immediately by `{"type":"disconnect","reason":"trainer
   reconnecting"}`, so a mid-reconnect joiner still has capabilities. A later
   drop/recovery emits `reconnecting` → `reconnected` (or `reconnect_error` per

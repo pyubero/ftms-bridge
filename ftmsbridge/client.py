@@ -174,6 +174,11 @@ class FtmsClient:
     def address(self) -> str:
         return self._dev.address
 
+    @property
+    def name(self) -> str | None:
+        """The trainer's advertised Bluetooth name; None when it advertises none."""
+        return self._dev.name
+
     def _emit(self, **event) -> None:
         if self._on_event is not None:
             with contextlib.suppress(Exception):

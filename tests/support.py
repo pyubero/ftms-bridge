@@ -37,6 +37,7 @@ class FakeFtmsClient:
         # Optional even when SIM is supported (often absent on real trainers).
         self.inclination_range = inclination_range if sim else None
         self.is_connected = True
+        self.name = "Fake Trainer"
         self.current_mode = ControlMode.NONE
         self._on_event = None
         self._telemetry_cb = None
